@@ -98,3 +98,20 @@ def test_resumo_whatsapp_da_temu():
     assert "Outros custos" not in texto and "Comissão" not in texto
     assert "*Preço base para cadastrar: R$ 53,65*" in texto
     assert texto.endswith("repasse em D+7 após a entrega.")
+
+
+def test_padroes_efetivos_sem_salvo_usa_padrao_do_codigo():
+    from precificacao import MARKETPLACES, padroes_efetivos
+
+    p = padroes_efetivos(MARKETPLACES["temu"], None)
+    assert p == {"imp": 9.0, "ads": 8.0, "ext": 0.0, "emb": 1.5, "etq": 0.3, "arr": "99"}
+
+
+def test_padroes_efetivos_salvo_sobrescreve_e_invalido_cai_no_padrao():
+    from precificacao import MARKETPLACES, padroes_efetivos
+
+    salvo = {"imposto_pct": 9.5, "ads_pct": "abc", "embalagem": None, "etiquetas": -1, "outros_pct": 2, "arredondar": "90"}
+    p = padroes_efetivos(MARKETPLACES["temu"], salvo)
+    assert p["imp"] == 9.5 and p["ext"] == 2.0 and p["arr"] == "90"
+    assert p["ads"] == 8.0 and p["emb"] == 1.5 and p["etq"] == 0.3  # invalidos -> padrao
+    assert padroes_efetivos(MARKETPLACES["temu"], {"arredondar": "77"})["arr"] == "99"

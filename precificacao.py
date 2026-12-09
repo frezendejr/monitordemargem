@@ -31,6 +31,7 @@ class Marketplace:
     imposto_pct_padrao: float = 9.0  # alíquota fixa do negócio; editável na tela
     embalagem_padrao: float = 0.0  # R$/un fixo; editável na tela
     etiquetas_padrao: float = 0.0  # R$/un fixo (etiquetas e adesivos); editável na tela
+    arredondar_padrao: str = "99"  # "0" (não arredondar), "90" ou "99"
     observacao: str = ""  # linha final do resumo pra WhatsApp
 
 
@@ -45,9 +46,35 @@ MARKETPLACES: dict[str, Marketplace] = {
         imposto_pct_padrao=9.0,
         embalagem_padrao=1.50,
         etiquetas_padrao=0.30,
+        arredondar_padrao="99",
         observacao="Sem comissão e sem frete; repasse em D+7 após a entrega.",
     ),
 }
+
+
+def padroes_efetivos(mkt: Marketplace, salvo: dict | None = None) -> dict:
+    """Valores iniciais dos custos fixos: o que o time salvou (tabela
+    margin_monitor_precificacao_padroes) por cima dos padroes do codigo.
+    Campo salvo ausente/invalido cai no padrao do codigo."""
+    salvo = salvo or {}
+
+    def pegar(campo: str, padrao: float) -> float:
+        v = salvo.get(campo)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return float(padrao)
+        return v if math.isfinite(v) and v >= 0 else float(padrao)
+
+    arr = str(salvo.get("arredondar") or mkt.arredondar_padrao)
+    return {
+        "imp": pegar("imposto_pct", mkt.imposto_pct_padrao),
+        "ads": pegar("ads_pct", mkt.ads_pct_padrao),
+        "ext": pegar("outros_pct", 0.0),
+        "emb": pegar("embalagem", mkt.embalagem_padrao),
+        "etq": pegar("etiquetas", mkt.etiquetas_padrao),
+        "arr": arr if arr in ("0", "90", "99") else mkt.arredondar_padrao,
+    }
 
 
 @dataclass(frozen=True)

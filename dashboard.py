@@ -35,6 +35,7 @@ from precificacao import (
     cenario,
     detalhar,
     num,
+    padroes_efetivos,
     pct1,
     resumo_whatsapp,
     status_simulacao,
@@ -404,6 +405,61 @@ def _renderizar_controle_minibike(itens_todos: pd.DataFrame) -> None:
     )
 
 
+ARREDONDAMENTOS = {"0": "Não arredondar", "90": "Final ,90", "99": "Final ,99"}
+
+
+@st.cache_data(ttl=60, show_spinner=False)
+def _ler_padroes_precificacao() -> dict:
+    """{marketplace: linha} da tabela de padroes salvos pelo time."""
+    url = _config("SUPABASE_URL").rstrip("/")
+    key = _config("SUPABASE_ANON_KEY")
+    resp = requests.get(
+        f"{url}/rest/v1/margin_monitor_precificacao_padroes",
+        params={"select": "marketplace,imposto_pct,ads_pct,outros_pct,embalagem,etiquetas,arredondar"},
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+        timeout=15,
+    )
+    resp.raise_for_status()
+    return {r["marketplace"]: r for r in resp.json()}
+
+
+def carregar_padroes_precificacao() -> tuple[dict, str | None]:
+    """(padroes salvos, erro). Se a tabela ainda nao existe, a calculadora segue com
+    os padroes do codigo e avisa na tela."""
+    try:
+        return _ler_padroes_precificacao(), None
+    except Exception as e:  # noqa: BLE001 - tabela ausente, rede, chave: nao pode derrubar a aba
+        return {}, str(e)
+
+
+def salvar_padroes_precificacao(marketplace: str, valores: dict) -> None:
+    url = _config("SUPABASE_URL").rstrip("/")
+    key = _config("SUPABASE_ANON_KEY")
+    payload = {
+        "marketplace": marketplace,
+        "imposto_pct": valores["imposto_pct"],
+        "ads_pct": valores["ads_pct"],
+        "outros_pct": valores["outros_pct"],
+        "embalagem": valores["embalagem"],
+        "etiquetas": valores["etiquetas"],
+        "arredondar": valores["arredondar"],
+        "atualizado_em": pd.Timestamp.utcnow().isoformat(),
+    }
+    resp = requests.post(
+        f"{url}/rest/v1/margin_monitor_precificacao_padroes?on_conflict=marketplace",
+        json=[payload],
+        headers={
+            "apikey": key,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "Prefer": "resolution=merge-duplicates",
+        },
+        timeout=15,
+    )
+    resp.raise_for_status()
+    _ler_padroes_precificacao.clear()
+
+
 def _sem_formula(texto: str) -> str:
     """Dois "$" na mesma linha viram formula (LaTeX) no markdown do Streamlit."""
     return texto.replace("$", "\\$")
@@ -412,23 +468,29 @@ def _sem_formula(texto: str) -> str:
 def _renderizar_calculadora_precos() -> None:
     """Informa o custo do produto e devolve o preco a cadastrar em cada marketplace
     (hoje so a Temu; os outros entram em precificacao.MARKETPLACES). Independe dos
-    filtros da barra lateral. Valores ficam so na sessao do navegador."""
+    filtros da barra lateral. Custos fixos: padrao salvo no Supabase (margin_monitor_precificacao_padroes)."""
     st.subheader("🧮 Calculadora de preços")
     st.caption("Informe o custo do produto e o lucro desejado: o preço sai pronto para cadastrar. Marketplace por marketplace, começando pela Temu.")
     mid = st.selectbox("Marketplace", list(MARKETPLACES), format_func=lambda k: MARKETPLACES[k].nome, key="pc_mkt")
     mkt = MARKETPLACES[mid]
     k = lambda campo: f"pc_{mid}_{campo}"  # noqa: E731 - chaves por marketplace (cada um tem Ads/imposto proprios)
 
-    padroes = {
-        "imp": float(mkt.imposto_pct_padrao), "ads": float(mkt.ads_pct_padrao),
-        "emb": brl(mkt.embalagem_padrao).replace("R$ ", ""), "etq": brl(mkt.etiquetas_padrao).replace("R$ ", ""),
-    }
+    salvos, erro_leitura = carregar_padroes_precificacao()
+
+    def padroes_da_tela() -> dict:
+        """Padroes vigentes (salvos por cima dos do codigo) no formato das chaves da tela."""
+        p = padroes_efetivos(mkt, salvos.get(mid))
+        return {
+            "imp": p["imp"], "ads": p["ads"], "ext": p["ext"],
+            "emb": brl(p["emb"]).replace("R$ ", ""), "etq": brl(p["etq"]).replace("R$ ", ""),
+            "arr": ARREDONDAMENTOS[p["arr"]],
+        }
+
+    padroes = padroes_da_tela()
     for campo, valor in padroes.items():
         st.session_state.setdefault(k(campo), valor)
-    st.session_state.setdefault(k("ext"), 0.0)
     st.session_state.setdefault(k("luc"), 20.0)
     st.session_state.setdefault(k("modo"), "%")
-    st.session_state.setdefault(k("arr"), "Não arredondar")
     for campo in ("nome", "compra", "x1n", "x1v", "x2n", "x2v", "sim"):
         st.session_state.setdefault(k(campo), "")
 
@@ -437,16 +499,56 @@ def _renderizar_calculadora_precos() -> None:
             st.session_state[k(campo)] = ""
 
     def restaurar_padroes():
-        for campo, valor in padroes.items():
+        _ler_padroes_precificacao.clear()  # pega o que o time salvou por ultimo
+        recarregados, _ = carregar_padroes_precificacao()
+        p = padroes_efetivos(mkt, recarregados.get(mid))
+        valores = {
+            "imp": p["imp"], "ads": p["ads"], "ext": p["ext"],
+            "emb": brl(p["emb"]).replace("R$ ", ""), "etq": brl(p["etq"]).replace("R$ ", ""),
+            "arr": ARREDONDAMENTOS[p["arr"]],
+        }
+        for campo, valor in valores.items():
             st.session_state[k(campo)] = valor
-        st.session_state[k("ext")] = 0.0
+        st.session_state["pc_msg"] = ("info", "Valores restaurados para o padrão salvo.")
+
+    def salvar_como_padrao():
+        rotulo_para_codigo = {v: c for c, v in ARREDONDAMENTOS.items()}
+        valores = {
+            "imposto_pct": float(st.session_state[k("imp")]),
+            "ads_pct": float(st.session_state[k("ads")]),
+            "outros_pct": float(st.session_state[k("ext")]),
+            "embalagem": num(st.session_state[k("emb")]),
+            "etiquetas": num(st.session_state[k("etq")]),
+            "arredondar": rotulo_para_codigo[st.session_state[k("arr")]],
+        }
+        try:
+            salvar_padroes_precificacao(mid, valores)
+        except Exception as e:  # noqa: BLE001
+            st.session_state["pc_msg"] = ("erro", f"Não foi possível salvar: {e}")
+        else:
+            st.session_state["pc_msg"] = ("ok", f"Padrão da {mkt.nome} salvo: vale para todo o time até ser alterado de novo.")
+
+    atuais = {
+        "imp": st.session_state[k("imp")], "ads": st.session_state[k("ads")], "ext": st.session_state[k("ext")],
+        "emb": f"{num(st.session_state[k('emb')]):.2f}", "etq": f"{num(st.session_state[k('etq')]):.2f}",
+        "arr": st.session_state[k("arr")],
+    }
+    base = {**padroes, "emb": f"{num(padroes['emb']):.2f}", "etq": f"{num(padroes['etq']):.2f}"}
+    alterado = atuais != base
 
     resumo_fixos = (
         f"imposto {st.session_state[k('imp')]:g}% · Ads {st.session_state[k('ads')]:g}% · "
         f"embalagem {st.session_state[k('emb')] or '0,00'} · etiquetas {st.session_state[k('etq')] or '0,00'}"
+        + (" · ✏️ alterado, não salvo" if alterado else "")
     ).replace(".", ",")
-    with st.expander(f"⚙️ Custos fixos (já preenchidos): {resumo_fixos}"):
-        st.caption("Valem para todos os produtos e já vêm preenchidos. Edite só se este produto fugir do padrão; \"Restaurar padrões\" volta aos valores de sempre.")
+    st.caption(_sem_formula(f"Custos fixos em uso: {resumo_fixos}"))
+    # titulo fixo: se mudasse a cada edicao, o Streamlit recriaria o bloco e ele fecharia
+    with st.expander("⚙️ Custos fixos (editar / salvar como padrão)"):
+        st.caption(
+            "Já vêm preenchidos com o padrão salvo. Altere e clique em **Salvar como padrão** para manter o valor "
+            "para todos os produtos e para o time; sem salvar, a alteração vale só nesta sessão. "
+            "O salvamento inclui o arredondamento."
+        )
         n1, n2, n3 = st.columns(3)
         imp = n1.number_input("Alíquota de imposto (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("imp"))
         ads = n2.number_input(
@@ -457,8 +559,16 @@ def _renderizar_calculadora_precos() -> None:
         f1, f2, f3 = st.columns([2, 2, 2])
         emb = f1.text_input("Embalagem (R$)", key=k("emb"), placeholder="0,00")
         etq = f2.text_input("Etiquetas e adesivos (R$)", key=k("etq"), placeholder="0,00")
-        f3.write("")
+        f3.button("Salvar como padrão", on_click=salvar_como_padrao, type="primary", use_container_width=True, disabled=not alterado)
         f3.button("Restaurar padrões", on_click=restaurar_padroes, use_container_width=True)
+        if erro_leitura:
+            st.warning(
+                "Não consegui ler os padrões salvos (usando os do sistema). Se é a primeira vez, aplique no Supabase o SQL "
+                f"`supabase_schema_precificacao_padroes.sql`. Detalhe: {erro_leitura[:160]}"
+            )
+        msg = st.session_state.pop("pc_msg", None)
+        if msg:
+            {"ok": st.success, "erro": st.error, "info": st.info}[msg[0]](msg[1])
 
     cab, btn = st.columns([5, 1])
     cab.markdown("###### Produto (R$ por unidade)")
@@ -476,8 +586,8 @@ def _renderizar_calculadora_precos() -> None:
     l1, l2, l3 = st.columns([2, 2, 3])
     modo = l1.radio("Lucro desejado em", ["%", "R$"], horizontal=True, key=k("modo"))
     luc = l2.number_input("Lucro desejado", min_value=0.0, step=1.0, format="%.2f", key=k("luc"))
-    arr_label = l3.selectbox("Arredondamento", ["Não arredondar", "Final ,90", "Final ,99"], key=k("arr"))
-    arredondar = {"Não arredondar": "0", "Final ,90": "90", "Final ,99": "99"}[arr_label]
+    arr_label = l3.selectbox("Arredondamento", list(ARREDONDAMENTOS.values()), key=k("arr"))
+    arredondar = {v: c for c, v in ARREDONDAMENTOS.items()}[arr_label]
 
     custo = num(compra) + num(emb) + num(etq) + num(st.session_state[k("x1v")]) + num(st.session_state[k("x2v")])
     e = Entrada(
