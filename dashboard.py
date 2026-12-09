@@ -483,7 +483,7 @@ def _renderizar_calculadora_precos() -> None:
         return {
             "imp": p["imp"], "ads": p["ads"], "ext": p["ext"],
             "emb": brl(p["emb"]).replace("R$ ", ""), "etq": brl(p["etq"]).replace("R$ ", ""),
-            "arr": ARREDONDAMENTOS[p["arr"]],
+            "arred": ARREDONDAMENTOS[p["arr"]],
         }
 
     padroes = padroes_da_tela()
@@ -505,7 +505,7 @@ def _renderizar_calculadora_precos() -> None:
         valores = {
             "imp": p["imp"], "ads": p["ads"], "ext": p["ext"],
             "emb": brl(p["emb"]).replace("R$ ", ""), "etq": brl(p["etq"]).replace("R$ ", ""),
-            "arr": ARREDONDAMENTOS[p["arr"]],
+            "arred": ARREDONDAMENTOS[p["arr"]],
         }
         for campo, valor in valores.items():
             st.session_state[k(campo)] = valor
@@ -519,7 +519,7 @@ def _renderizar_calculadora_precos() -> None:
             "outros_pct": float(st.session_state[k("ext")]),
             "embalagem": num(st.session_state[k("emb")]),
             "etiquetas": num(st.session_state[k("etq")]),
-            "arredondar": rotulo_para_codigo[st.session_state[k("arr")]],
+            "arredondar": rotulo_para_codigo[st.session_state[k("arred")]],
         }
         try:
             salvar_padroes_precificacao(mid, valores)
@@ -531,7 +531,7 @@ def _renderizar_calculadora_precos() -> None:
     atuais = {
         "imp": st.session_state[k("imp")], "ads": st.session_state[k("ads")], "ext": st.session_state[k("ext")],
         "emb": f"{num(st.session_state[k('emb')]):.2f}", "etq": f"{num(st.session_state[k('etq')]):.2f}",
-        "arr": st.session_state[k("arr")],
+        "arred": st.session_state[k("arred")],
     }
     base = {**padroes, "emb": f"{num(padroes['emb']):.2f}", "etq": f"{num(padroes['etq']):.2f}"}
     alterado = atuais != base
@@ -586,7 +586,7 @@ def _renderizar_calculadora_precos() -> None:
     l1, l2, l3 = st.columns([2, 2, 3])
     modo = l1.radio("Lucro desejado em", ["%", "R$"], horizontal=True, key=k("modo"))
     luc = l2.number_input("Lucro desejado", min_value=0.0, step=1.0, format="%.2f", key=k("luc"))
-    arr_label = l3.selectbox("Arredondamento", list(ARREDONDAMENTOS.values()), key=k("arr"))
+    arr_label = l3.selectbox("Arredondamento", list(ARREDONDAMENTOS.values()), key=k("arred"))
     arredondar = {v: c for c, v in ARREDONDAMENTOS.items()}[arr_label]
 
     custo = num(compra) + num(emb) + num(etq) + num(st.session_state[k("x1v")]) + num(st.session_state[k("x2v")])
