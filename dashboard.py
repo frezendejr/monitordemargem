@@ -26,6 +26,19 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from minibike_controle import FUSO_BRASILIA, calcular_controle
+from precificacao import (
+    MARKETPLACES,
+    Entrada,
+    ErroPrecificacao,
+    brl,
+    calcular,
+    cenario,
+    detalhar,
+    num,
+    pct1,
+    resumo_whatsapp,
+    status_simulacao,
+)
 
 load_dotenv()
 
@@ -389,6 +402,147 @@ def _renderizar_controle_minibike(itens_todos: pd.DataFrame) -> None:
         "monitor gravou o pedido (~5 min). Estoque atual = recebido − vendido nos marketplaces monitorados (não enxerga outras saídas). "
         "Amazon: comissão 15% + tarifa DBA (peso estimado, ver config.yaml); ML e Shopee usam valores reais."
     )
+
+
+def _sem_formula(texto: str) -> str:
+    """Dois "$" na mesma linha viram formula (LaTeX) no markdown do Streamlit."""
+    return texto.replace("$", "\\$")
+
+
+def _renderizar_calculadora_precos() -> None:
+    """Informa o custo do produto e devolve o preco a cadastrar em cada marketplace
+    (hoje so a Temu; os outros entram em precificacao.MARKETPLACES). Independe dos
+    filtros da barra lateral. Valores ficam so na sessao do navegador."""
+    st.subheader("🧮 Calculadora de preços")
+    st.caption("Informe o custo do produto e o lucro desejado: o preço sai pronto para cadastrar. Marketplace por marketplace, começando pela Temu.")
+    mid = st.selectbox("Marketplace", list(MARKETPLACES), format_func=lambda k: MARKETPLACES[k].nome, key="pc_mkt")
+    mkt = MARKETPLACES[mid]
+    k = lambda campo: f"pc_{mid}_{campo}"  # noqa: E731 - chaves por marketplace (cada um tem Ads/imposto proprios)
+
+    st.session_state.setdefault(k("imp"), 9.0)
+    st.session_state.setdefault(k("ads"), float(mkt.ads_pct_padrao))
+    st.session_state.setdefault(k("ext"), 0.0)
+    st.session_state.setdefault(k("luc"), 20.0)
+    st.session_state.setdefault(k("modo"), "%")
+    st.session_state.setdefault(k("arr"), "Não arredondar")
+    for campo in ("nome", "compra", "emb", "etq", "x1n", "x1v", "x2n", "x2v", "sim"):
+        st.session_state.setdefault(k(campo), "")
+
+    def novo_produto():
+        for campo in ("nome", "compra", "x1n", "x1v", "x2n", "x2v", "sim"):
+            st.session_state[k(campo)] = ""
+
+    st.markdown("###### Seu negócio (percentuais sobre o preço)")
+    n1, n2, n3 = st.columns(3)
+    imp = n1.number_input("Alíquota de imposto (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("imp"))
+    ads = n2.number_input(
+        "Ads e campanhas (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("ads"),
+        help="Reserva para anúncios e descontos em campanhas." + (" Na Temu, Ads para vendedor local ainda não foi confirmado: reserva padrão de 8%." if mid == "temu" else ""),
+    )
+    ext = n3.number_input("Outros custos (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("ext"), help="Opcional: ex. provisão para devoluções.")
+
+    cab, btn = st.columns([5, 1])
+    cab.markdown("###### Produto (R$ por unidade)")
+    btn.button("Novo produto", on_click=novo_produto, use_container_width=True)
+    p1, p2, p3, p4 = st.columns([3, 2, 2, 2])
+    nome = p1.text_input("Nome ou SKU", key=k("nome"))
+    compra = p2.text_input("Custo de compra ou produção", key=k("compra"), placeholder="0,00")
+    emb = p3.text_input("Embalagem", key=k("emb"), placeholder="0,00")
+    etq = p4.text_input("Etiquetas e adesivos", key=k("etq"), placeholder="0,00")
+    x1, x2, x3, x4 = st.columns([3, 2, 3, 2])
+    x1.text_input("Custo extra 1 (nome)", key=k("x1n"))
+    x2.text_input("Valor", key=k("x1v"), placeholder="0,00")
+    x3.text_input("Custo extra 2 (nome)", key=k("x2n"))
+    x4.text_input("Valor", key=k("x2v"), placeholder="0,00")
+
+    st.markdown("###### Lucro")
+    l1, l2, l3 = st.columns([2, 2, 3])
+    modo = l1.radio("Lucro desejado em", ["%", "R$"], horizontal=True, key=k("modo"))
+    luc = l2.number_input("Lucro desejado", min_value=0.0, step=1.0, format="%.2f", key=k("luc"))
+    arr_label = l3.selectbox("Arredondamento", ["Não arredondar", "Final ,90", "Final ,99"], key=k("arr"))
+    arredondar = {"Não arredondar": "0", "Final ,90": "90", "Final ,99": "99"}[arr_label]
+
+    custo = num(compra) + num(emb) + num(etq) + num(st.session_state[k("x1v")]) + num(st.session_state[k("x2v")])
+    e = Entrada(
+        custo=custo, imposto_pct=imp, ads_pct=ads, outros_pct=ext, comissao_pct=mkt.comissao_pct,
+        tarifa_fixa=mkt.tarifa_fixa, modo_lucro="pct" if modo == "%" else "brl", lucro=luc, arredondar=arredondar,
+    )
+    try:
+        r = calcular(e)
+    except ErroPrecificacao as erro:
+        if erro.codigo == "custo":
+            st.info(str(erro))
+        else:
+            st.error(str(erro))
+        return
+
+    st.divider()
+    st.metric(f"Preço base para cadastrar na {mkt.nome}", brl(r.preco), help="É o valor que você recebe por unidade, antes dos impostos.")
+    extra = f"Markup sobre o custo: **{r.markup:.2f}x**".replace(".", ",")
+    if abs(r.preco - r.preco_exato) > 0.004:
+        extra += f" · preço sem arredondar: **{brl(round(r.preco_exato, 2))}**"
+    st.caption(_sem_formula(extra + f" · preço mínimo (lucro zero): **{brl(r.preco_minimo)}**"))  # "$" solto vira formula no markdown
+
+    segmentos = [
+        ("Custo", r.custo + r.tarifa_fixa, "#7f8c9a"), ("Impostos", r.impostos, "#e67e22"),
+        ("Comissão", r.comissao, "#9b59b6"), ("Ads e campanhas", r.ads, "#3498db"),
+        ("Outros custos", r.outros, "#f1c40f"), ("Lucro", max(r.lucro, 0.0), "#2ecc71"),
+    ]
+    seg = pd.DataFrame([{"segmento": n, "valor": v, "pct": v / r.preco * 100, "cor": c} for n, v, c in segmentos if v > 0.005])
+    barra = (
+        alt.Chart(seg.assign(grupo="Preço")).mark_bar()
+        .encode(
+            x=alt.X("pct:Q", stack="zero", title=None, scale=alt.Scale(domain=[0, 100]), axis=alt.Axis(format=".0f", labelExpr="datum.value + '%'")),
+            y=alt.Y("grupo:N", title=None, axis=None),
+            color=alt.Color("segmento:N", scale=alt.Scale(domain=list(seg["segmento"]), range=list(seg["cor"])), legend=None),
+            tooltip=["segmento", alt.Tooltip("valor:Q", format=".2f"), alt.Tooltip("pct:Q", format=".1f")],
+        )
+        .properties(height=90)
+    )
+    st.altair_chart(barra, use_container_width=True)
+    leg = seg.assign(Valor=seg["valor"].map(brl), Pct=(seg["pct"] / 100).map(pct1))[["segmento", "Valor", "Pct"]]
+    st.dataframe(leg.rename(columns={"segmento": "Componente", "Pct": "% do preço"}), hide_index=True, use_container_width=True)
+
+    st.markdown("###### Cenários de margem")
+    margens = [0, 5, 10, 15, 20, 25, 30]
+    meta_pct = luc if modo == "%" else r.margem * 100
+    if all(abs(meta_pct - m) > 0.05 for m in margens):
+        margens = sorted(margens + [round(meta_pct, 1)])
+    linhas = []
+    for m in margens:
+        c = cenario(m / 100, e)
+        if c is None:
+            continue
+        linha = {"Margem": f"{m:g}%".replace(".", ",") + (" ◀ meta" if abs(m - meta_pct) <= 0.05 else ""), "Preço base": brl(c.preco), "Impostos": brl(c.impostos)}
+        if ads > 0:
+            linha["Ads"] = brl(c.ads)
+        if ext > 0:
+            linha["Outros"] = brl(c.outros)
+        linha["Lucro"] = f"{brl(c.lucro)} ({pct1(c.margem)})"
+        linha["Markup"] = f"{c.markup:.2f}x".replace(".", ",")
+        linhas.append(linha)
+    st.dataframe(pd.DataFrame(linhas), hide_index=True, use_container_width=True)
+
+    st.markdown("###### Simular um preço")
+    texto_sim = st.text_input("Preço base a simular (R$)", key=k("sim"), placeholder=brl(r.preco).replace("R$ ", ""))
+    if num(texto_sim) > 0:
+        sim = detalhar(num(texto_sim), e)
+        s1, s2, s3, s4 = st.columns(4)
+        s1.metric("Lucro", brl(sim.lucro), delta=f"{brl(sim.preco - r.preco)} vs. calculado", delta_color="off", delta_arrow="off")
+        s2.metric("Margem", pct1(sim.margem))
+        s3.metric("Impostos + Ads + outros", brl(sim.impostos + sim.ads + sim.outros))
+        s4.metric("Markup", f"{sim.markup:.2f}x".replace(".", ","))
+        situacao = status_simulacao(sim, r)
+        if situacao == "prejuizo":
+            st.error("Prejuízo")
+        elif situacao == "abaixo":
+            st.warning("Abaixo do lucro desejado")
+        else:
+            st.success("Lucro desejado ou acima")
+        st.caption(_sem_formula(f"Faixas: prejuízo abaixo de {brl(r.preco_minimo)} · lucro menor até {brl(r.preco)} · lucro desejado a partir daí."))
+
+    st.markdown("###### Resumo para copiar / WhatsApp")
+    st.code(resumo_whatsapp(nome, mkt, e, r), language=None)
 
 
 SEM_CATEGORIA = "Sem categoria"
@@ -1187,9 +1341,9 @@ if pedidos_f.empty:
 # Abas
 # ----------------------------------------------------------------------
 
-aba_visao, aba_metas, aba_produtos, aba_custos, aba_vendas, aba_ads_ml, aba_ads_shopee, aba_pausados = st.tabs(
+aba_visao, aba_metas, aba_produtos, aba_custos, aba_vendas, aba_ads_ml, aba_ads_shopee, aba_pausados, aba_precos = st.tabs(
     ["📈 Visão geral", "📅 Metas diárias", "📦 Produtos", "⚠️ Custos pendentes", "🧾 Vendas",
-     "📢 Ads Mercado Livre", "📢 Ads Shopee", "⏸️ Anúncios pausados"]
+     "📢 Ads Mercado Livre", "📢 Ads Shopee", "⏸️ Anúncios pausados", "🧮 Calculadora de preços"]
 )
 
 canais_todos = sorted(pedidos["canal"].dropna().unique())
@@ -2060,3 +2214,6 @@ with aba_pausados:
         st.warning(f"Não foi possível ler os anúncios pausados: {e}")
         anuncios_pausados = pd.DataFrame()
     _renderizar_aba_pausados(anuncios_pausados)
+
+with aba_precos:
+    _renderizar_calculadora_precos()
