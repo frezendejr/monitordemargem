@@ -419,36 +419,53 @@ def _renderizar_calculadora_precos() -> None:
     mkt = MARKETPLACES[mid]
     k = lambda campo: f"pc_{mid}_{campo}"  # noqa: E731 - chaves por marketplace (cada um tem Ads/imposto proprios)
 
-    st.session_state.setdefault(k("imp"), 9.0)
-    st.session_state.setdefault(k("ads"), float(mkt.ads_pct_padrao))
+    padroes = {
+        "imp": float(mkt.imposto_pct_padrao), "ads": float(mkt.ads_pct_padrao),
+        "emb": brl(mkt.embalagem_padrao).replace("R$ ", ""), "etq": brl(mkt.etiquetas_padrao).replace("R$ ", ""),
+    }
+    for campo, valor in padroes.items():
+        st.session_state.setdefault(k(campo), valor)
     st.session_state.setdefault(k("ext"), 0.0)
     st.session_state.setdefault(k("luc"), 20.0)
     st.session_state.setdefault(k("modo"), "%")
     st.session_state.setdefault(k("arr"), "Não arredondar")
-    for campo in ("nome", "compra", "emb", "etq", "x1n", "x1v", "x2n", "x2v", "sim"):
+    for campo in ("nome", "compra", "x1n", "x1v", "x2n", "x2v", "sim"):
         st.session_state.setdefault(k(campo), "")
 
     def novo_produto():
         for campo in ("nome", "compra", "x1n", "x1v", "x2n", "x2v", "sim"):
             st.session_state[k(campo)] = ""
 
-    st.markdown("###### Seu negócio (percentuais sobre o preço)")
-    n1, n2, n3 = st.columns(3)
-    imp = n1.number_input("Alíquota de imposto (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("imp"))
-    ads = n2.number_input(
-        "Ads e campanhas (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("ads"),
-        help="Reserva para anúncios e descontos em campanhas." + (" Na Temu, Ads para vendedor local ainda não foi confirmado: reserva padrão de 8%." if mid == "temu" else ""),
-    )
-    ext = n3.number_input("Outros custos (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("ext"), help="Opcional: ex. provisão para devoluções.")
+    def restaurar_padroes():
+        for campo, valor in padroes.items():
+            st.session_state[k(campo)] = valor
+        st.session_state[k("ext")] = 0.0
+
+    resumo_fixos = (
+        f"imposto {st.session_state[k('imp')]:g}% · Ads {st.session_state[k('ads')]:g}% · "
+        f"embalagem {st.session_state[k('emb')] or '0,00'} · etiquetas {st.session_state[k('etq')] or '0,00'}"
+    ).replace(".", ",")
+    with st.expander(f"⚙️ Custos fixos (já preenchidos): {resumo_fixos}"):
+        st.caption("Valem para todos os produtos e já vêm preenchidos. Edite só se este produto fugir do padrão; \"Restaurar padrões\" volta aos valores de sempre.")
+        n1, n2, n3 = st.columns(3)
+        imp = n1.number_input("Alíquota de imposto (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("imp"))
+        ads = n2.number_input(
+            "Ads e campanhas (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("ads"),
+            help="Reserva para anúncios e descontos em campanhas." + (" Na Temu, Ads para vendedor local ainda não foi confirmado: reserva padrão de 8%." if mid == "temu" else ""),
+        )
+        ext = n3.number_input("Outros custos (%)", min_value=0.0, max_value=100.0, step=0.5, format="%.1f", key=k("ext"), help="Opcional: ex. provisão para devoluções.")
+        f1, f2, f3 = st.columns([2, 2, 2])
+        emb = f1.text_input("Embalagem (R$)", key=k("emb"), placeholder="0,00")
+        etq = f2.text_input("Etiquetas e adesivos (R$)", key=k("etq"), placeholder="0,00")
+        f3.write("")
+        f3.button("Restaurar padrões", on_click=restaurar_padroes, use_container_width=True)
 
     cab, btn = st.columns([5, 1])
     cab.markdown("###### Produto (R$ por unidade)")
     btn.button("Novo produto", on_click=novo_produto, use_container_width=True)
-    p1, p2, p3, p4 = st.columns([3, 2, 2, 2])
+    p1, p2 = st.columns([3, 2])
     nome = p1.text_input("Nome ou SKU", key=k("nome"))
     compra = p2.text_input("Custo de compra ou produção", key=k("compra"), placeholder="0,00")
-    emb = p3.text_input("Embalagem", key=k("emb"), placeholder="0,00")
-    etq = p4.text_input("Etiquetas e adesivos", key=k("etq"), placeholder="0,00")
     x1, x2, x3, x4 = st.columns([3, 2, 3, 2])
     x1.text_input("Custo extra 1 (nome)", key=k("x1n"))
     x2.text_input("Valor", key=k("x1v"), placeholder="0,00")

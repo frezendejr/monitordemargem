@@ -28,6 +28,9 @@ class Marketplace:
     comissao_pct: float = 0.0
     tarifa_fixa: float = 0.0  # R$ por unidade (frete/tarifa fixa pagos pelo vendedor)
     ads_pct_padrao: float = 0.0
+    imposto_pct_padrao: float = 9.0  # alíquota fixa do negócio; editável na tela
+    embalagem_padrao: float = 0.0  # R$/un fixo; editável na tela
+    etiquetas_padrao: float = 0.0  # R$/un fixo (etiquetas e adesivos); editável na tela
     observacao: str = ""  # linha final do resumo pra WhatsApp
 
 
