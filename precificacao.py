@@ -42,6 +42,9 @@ MARKETPLACES: dict[str, Marketplace] = {
         # Ads por CPC e campanhas de desconto: liberacao pra vendedor local no
         # Brasil ainda nao confirmada, por isso a reserva de 8% sobre o preco base.
         ads_pct_padrao=8.0,
+        imposto_pct_padrao=9.0,
+        embalagem_padrao=1.50,
+        etiquetas_padrao=0.30,
         observacao="Sem comissão e sem frete; repasse em D+7 após a entrega.",
     ),
 }
