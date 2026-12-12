@@ -1,0 +1,4 @@
+# Dependencias do agente de atendimento (roda na VM da Oracle junto com o monitor).
+# O dashboard publicado no Streamlit Cloud NAO precisa disso, por isso fica fora de requirements.txt.
+-r requirements.txt
+anthropic>=2.0
