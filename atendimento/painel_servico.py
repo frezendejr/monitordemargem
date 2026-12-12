@@ -1,0 +1,119 @@
+"""Acoes do painel. Toda funcao exige um usuario autenticado (resultado de auth.autenticar): sem ele,
+levanta AcessoNegado (status 403). A interface (painel_ui.py) so chama estas funcoes, entao nenhuma
+tela consegue alterar dado sem passar pela checagem."""
+
+from __future__ import annotations
+
+from atendimento import checagens
+from atendimento.modelos import CATEGORIA_NUNCA_AUTO, CATEGORIAS, LIMITE_CARACTERES
+from atendimento.repositorio import agora_iso
+
+
+class AcessoNegado(PermissionError):
+    status_http = 403
+
+
+class ErroAcao(ValueError):
+    """Acao invalida (mensagem inexistente, ja resolvida, texto fora do limite...)."""
+
+
+def exigir_login(usuario: dict | None) -> dict:
+    if not usuario or not usuario.get("usuario"):
+        raise AcessoNegado("Login necessario")
+    return usuario
+
+
+def _mensagem_aberta(repo, id_: int) -> dict:
+    m = repo.obter_mensagem(id_)
+    if not m:
+        raise ErroAcao("Mensagem nao encontrada")
+    if m["status"] not in ("pendente", "erro"):
+        raise ErroAcao(f"Esta mensagem ja foi resolvida (status: {m['status']})")
+    return m
+
+
+def _anotar(m: dict, usuario: dict, campo: str) -> dict:
+    contexto = dict(m.get("contexto") or {})
+    agente = dict(contexto.get("agente") or {})
+    agente[campo] = usuario["usuario"]
+    agente[f"{campo}_em"] = agora_iso()
+    contexto["agente"] = agente
+    return contexto
+
+
+def avisos_do_texto(texto: str, canal: str) -> list[str]:
+    """Alertas (nao bloqueiam) sobre o texto que a pessoa vai enviar."""
+    avisos = []
+    limite = LIMITE_CARACTERES[canal]
+    if len(texto.strip()) > limite:
+        avisos.append(f"Texto acima do limite do canal ({len(texto.strip())}/{limite} caracteres)")
+    rotulos = {
+        checagens.PRECO: "cita preco, cupom ou desconto", checagens.LINK: "contem link",
+        checagens.CULPA: "parece assumir culpa", checagens.FORA_DA_PLATAFORMA: "leva o cliente para fora da plataforma",
+        checagens.FRASE_PROIBIDA: "usa frase proibida",
+    }
+    avisos.extend(f"Atencao: {rotulos[f]}" for f in checagens.checar(texto, canal) if f in rotulos)
+    return avisos
+
+
+def aprovar(repo, usuario: dict | None, id_: int, texto_final: str, categoria_final: str) -> None:
+    """Aprova a resposta (com ou sem edicao). Quem envia e o robo na VM no proximo ciclo.
+    `editada` fica verdadeiro se o texto ou a categoria mudaram em relacao ao que o Claude sugeriu."""
+    usuario = exigir_login(usuario)
+    m = _mensagem_aberta(repo, id_)
+    texto = (texto_final or "").strip()
+    if not texto:
+        raise ErroAcao("A resposta nao pode ficar vazia")
+    limite = LIMITE_CARACTERES[m["canal"]]
+    if len(texto) > limite:
+        raise ErroAcao(f"A resposta tem {len(texto)} caracteres e o limite deste canal e {limite}")
+    if categoria_final not in CATEGORIAS:
+        raise ErroAcao("Categoria invalida")
+    editada = texto != (m.get("rascunho") or "").strip() or categoria_final != (m.get("categoria_sugerida") or m.get("categoria"))
+    repo.atualizar_mensagem(
+        id_, status="aprovada", resposta_final=texto, categoria=categoria_final, editada=editada, erro=None,
+        contexto=_anotar(m, usuario, "aprovado_por"),
+    )
+
+
+def descartar(repo, usuario: dict | None, id_: int) -> None:
+    """Nao responde (ex.: ja resolvido direto no app do marketplace)."""
+    usuario = exigir_login(usuario)
+    m = _mensagem_aberta(repo, id_)
+    repo.atualizar_mensagem(id_, status="descartada", resolvido_em=agora_iso(), contexto=_anotar(m, usuario, "descartado_por"))
+
+
+def voltar_para_revisar(repo, usuario: dict | None, categoria: str) -> None:
+    """Tira a categoria do envio automatico. O inverso (promover) so acontece pela regra de acerto."""
+    exigir_login(usuario)
+    if categoria == CATEGORIA_NUNCA_AUTO:
+        return
+    repo.definir_modo(categoria, "revisar")
+
+
+def resumo_treino(repo, usuario: dict | None, config) -> list[dict]:
+    """Uma linha por categoria: modo, revisoes, % sem edicao e quanto falta para a promocao."""
+    exigir_login(usuario)
+    modos, contagens = repo.obter_modos(), repo.contagens_treino()
+    linhas = []
+    for cat in CATEGORIAS:
+        c = contagens.get(cat, {"revisoes": 0, "sem_edicao": 0})
+        taxa = c["sem_edicao"] / c["revisoes"] if c["revisoes"] else None
+        linhas.append({
+            "categoria": cat, "modo": modos[cat], "revisoes": c["revisoes"], "sem_edicao": c["sem_edicao"],
+            "taxa": taxa, "faltam": max(0, config.min_revisoes - c["revisoes"]),
+            "promovivel": cat != CATEGORIA_NUNCA_AUTO,
+        })
+    return linhas
+
+
+def historico(repo, usuario: dict | None, limite: int = 100) -> list[dict]:
+    exigir_login(usuario)
+    return repo.listar_mensagens(["enviada", "enviada_auto", "descartada", "aprovada"], limite, recentes=True)
+
+
+def fila(repo, usuario: dict | None) -> list[dict]:
+    from atendimento.fila import listar_fila
+
+    exigir_login(usuario)
+    return listar_fila(repo)

@@ -1,0 +1,197 @@
+"""Tela do painel de atendimento (Streamlit, pensada para o celular): login, fila, treino e historico.
+Nenhuma alteracao de dado acontece aqui: tudo passa por painel_servico (que exige login)."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+
+import streamlit as st
+
+from atendimento import painel_servico as servico
+from atendimento.auth import LoginBloqueado, autenticar
+from atendimento.config import Config
+from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES
+
+CHAVE_USUARIO = "usuario_painel"
+NOME_CANAL = {"shopee": "Shopee", "ml_pergunta": "ML · pergunta pública", "ml_mensagem": "ML · mensagem"}
+NOME_STATUS = {"enviada": "Enviada", "enviada_auto": "Enviada (automática)", "descartada": "Descartada", "aprovada": "Aprovada (enviando)"}
+
+_CSS = """<style>
+.stButton > button {min-height: 3rem; font-size: 1.05rem;}
+textarea {font-size: 1.05rem !important;}
+</style>"""
+
+
+def _rotulo_categoria(cat: str) -> str:
+    return cat.replace("_", " ")
+
+
+def _ha(iso: str | None) -> str:
+    if not iso:
+        return ""
+    try:
+        dt = datetime.fromisoformat(iso.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        seg = int((datetime.now(timezone.utc) - dt).total_seconds())
+    except ValueError:
+        return ""
+    if seg < 90:
+        return "agora há pouco"
+    if seg < 3600:
+        return f"há {seg // 60} min"
+    if seg < 86400:
+        return f"há {seg // 3600} h"
+    return f"há {seg // 86400} d"
+
+
+def _tela_login(repo) -> None:
+    st.title("Atendimento")
+    st.caption("Acesso restrito à equipe.")
+    with st.form("login"):
+        usuario = st.text_input("Usuário")
+        senha = st.text_input("Senha", type="password")
+        entrar = st.form_submit_button("Entrar", type="primary", use_container_width=True)
+    if not entrar:
+        return
+    try:
+        logado = autenticar(repo, usuario, senha)
+    except LoginBloqueado as exc:
+        st.error(str(exc))
+        return
+    if not logado:
+        st.error("Usuário ou senha incorretos.")
+        return
+    st.session_state[CHAVE_USUARIO] = logado
+    st.rerun()
+
+
+def _fila(repo, usuario: dict) -> None:
+    aviso = st.session_state.pop("aviso_painel", None)
+    if aviso:
+        st.success(aviso)
+    itens = servico.fila(repo, usuario)
+    if not itens:
+        st.success("Nada na fila. Tudo respondido.")
+        st.button("Atualizar", use_container_width=True)
+        return
+    pos = st.session_state.get("pular", 0) % len(itens)
+    m = itens[pos]
+    ctx = m.get("contexto") or {}
+    agente = ctx.get("agente") or {}
+
+    st.caption(f"{len(itens)} na fila · mostrando {pos + 1} de {len(itens)}")
+    st.markdown(f"**{NOME_CANAL.get(m['canal'], m['canal'])}** · {m['conta']} · {_ha(m.get('criado_em'))}")
+    if m["status"] == "erro":
+        st.error(f"Falha no envio: {m.get('erro') or 'erro desconhecido'}. Revise e aprove de novo para reenviar.")
+    if ctx.get("produto"):
+        st.caption(f"Produto: {ctx['produto']}")
+    historico = ctx.get("historico") or []
+    if historico:
+        with st.expander(f"Conversa anterior ({len(historico)})"):
+            for h in historico:
+                st.markdown(f"**{'Cliente' if h['de'] == 'cliente' else 'Loja'}:** {h['texto']}")
+    st.markdown("**Cliente:**")
+    st.info(m["texto_cliente"])
+    if ctx.get("cliente_enviou_foto"):
+        st.caption("O cliente já enviou foto nesta conversa.")
+
+    if m.get("nota_interna"):
+        st.warning(f"Nota do agente: {m['nota_interna']}")
+    motivos = agente.get("motivos") or []
+    if motivos:
+        st.caption("Por que está na fila: " + "; ".join(motivos))
+    if m.get("confianca") is not None:
+        st.caption(f"Confiança do agente: {float(m['confianca']):.0%}")
+
+    limite = LIMITE_CARACTERES[m["canal"]]
+    texto = st.text_area(f"Resposta (máx. {limite} caracteres)", value=m.get("resposta_final") or m.get("rascunho") or "",
+                         height=220, key=f"txt_{m['id']}")
+    st.caption(f"{len(texto.strip())}/{limite} caracteres")
+    for a in servico.avisos_do_texto(texto, m["canal"]):
+        st.warning(a)
+    atual = m.get("categoria") or m.get("categoria_sugerida") or "outro"
+    categoria = st.selectbox("Categoria", CATEGORIAS, index=CATEGORIAS.index(atual) if atual in CATEGORIAS else len(CATEGORIAS) - 1,
+                             format_func=_rotulo_categoria, key=f"cat_{m['id']}")
+
+    if st.button("Aprovar e enviar", type="primary", use_container_width=True, key=f"ok_{m['id']}"):
+        try:
+            servico.aprovar(repo, usuario, m["id"], texto, categoria)
+        except (servico.ErroAcao, servico.AcessoNegado) as exc:
+            st.error(str(exc))
+        else:
+            st.session_state["aviso_painel"] = "Aprovada. O envio sai em até 1 minuto."
+            st.rerun()
+    c1, c2 = st.columns(2)
+    if c1.button("Descartar", use_container_width=True, key=f"desc_{m['id']}"):
+        try:
+            servico.descartar(repo, usuario, m["id"])
+        except (servico.ErroAcao, servico.AcessoNegado) as exc:
+            st.error(str(exc))
+        else:
+            st.session_state["aviso_painel"] = "Descartada (nenhuma resposta enviada)."
+            st.rerun()
+    if c2.button("Pular", use_container_width=True, key=f"pular_{m['id']}"):
+        st.session_state["pular"] = pos + 1
+        st.rerun()
+
+
+def _treino(repo, usuario: dict, config: Config) -> None:
+    st.caption(f"Uma categoria passa a responder sozinha após {config.min_revisoes} respostas revisadas, "
+               f"com {config.taxa_aprovacao:.0%} ou mais enviadas sem nenhuma edição.")
+    for linha in servico.resumo_treino(repo, usuario, config):
+        with st.container(border=True):
+            st.markdown(f"**{_rotulo_categoria(linha['categoria'])}**")
+            if not linha["promovivel"]:
+                st.caption("Sempre passa por revisão (nunca fica automática).")
+                continue
+            taxa = "—" if linha["taxa"] is None else f"{linha['taxa']:.0%}"
+            st.write(f"Modo: **{'automático' if linha['modo'] == 'auto' else 'revisar'}** · "
+                     f"{linha['revisoes']} revisões · {taxa} sem edição")
+            if linha["modo"] == "revisar":
+                st.progress(min(1.0, linha["revisoes"] / config.min_revisoes),
+                            text=f"{linha['revisoes']}/{config.min_revisoes} revisões")
+            elif st.button("Voltar para revisar", key=f"rev_{linha['categoria']}", use_container_width=True):
+                servico.voltar_para_revisar(repo, usuario, linha["categoria"])
+                st.rerun()
+
+
+def _historico(repo, usuario: dict) -> None:
+    itens = servico.historico(repo, usuario, limite=50)
+    if not itens:
+        st.info("Ainda não há mensagens resolvidas.")
+        return
+    for m in itens:
+        titulo = f"{NOME_STATUS.get(m['status'], m['status'])} · {NOME_CANAL.get(m['canal'], m['canal'])} · {_ha(m.get('criado_em'))}"
+        with st.expander(titulo):
+            st.markdown("**Cliente:**")
+            st.write(m["texto_cliente"])
+            if m.get("resposta_final"):
+                st.markdown("**Resposta enviada:**")
+                st.write(m["resposta_final"])
+            por = ((m.get("contexto") or {}).get("agente") or {})
+            quem = por.get("aprovado_por") or por.get("descartado_por")
+            st.caption(f"Categoria: {_rotulo_categoria(m.get('categoria') or '-')}"
+                       + (f" · por {quem}" if quem else "") + (" · editada" if m.get("editada") else ""))
+
+
+def renderizar(repo, config: Config | None = None) -> None:
+    st.set_page_config(page_title="Atendimento", page_icon="💬", layout="centered")
+    st.markdown(_CSS, unsafe_allow_html=True)
+    usuario = st.session_state.get(CHAVE_USUARIO)
+    if not usuario:
+        _tela_login(repo)
+        return
+    config = config or Config.do_ambiente()
+    topo = st.columns([3, 1])
+    topo[0].markdown(f"Olá, **{usuario.get('nome') or usuario['usuario']}**")
+    if topo[1].button("Sair"):
+        st.session_state.pop(CHAVE_USUARIO, None)
+        st.rerun()
+    tela = st.radio("Tela", ["Fila", "Treino", "Histórico"], horizontal=True, label_visibility="collapsed")
+    if tela == "Fila":
+        _fila(repo, usuario)
+    elif tela == "Treino":
+        _treino(repo, usuario, config)
+    else:
+        _historico(repo, usuario)

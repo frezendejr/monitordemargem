@@ -1,0 +1,355 @@
+import sys
+import types
+
+import pytest
+
+from atendimento import painel_servico as srv
+from atendimento.auth import (
+    BLOQUEIO_S, MAX_ERROS, LimiteTentativas, LoginBloqueado, SenhaFraca, autenticar, hash_senha,
+    normalizar_telefone, verificar_senha,
+)
+from atendimento.canais.base import Coleta
+from atendimento.cerebro import Analise
+from atendimento.ciclo import executar_ciclo
+from atendimento.config import Config
+from atendimento.modelos import LIMITE_CARACTERES
+from atendimento.notificacao import NotificadorWhatsApp, SemDestinatario, montar_texto
+from atendimento.repositorio import RepoMemoria
+from criar_usuario_atendimento import criar_usuario
+
+RAPIDO = 1000  # iteracoes baixas so para os testes ficarem rapidos
+CFG = Config.do_ambiente({})
+
+
+def repo_com_usuario(senha="senha-boa-123", ativo=True):
+    repo = RepoMemoria()
+    repo.salvar_usuario("maria", "Maria", hash_senha(senha, iteracoes=RAPIDO), "5511912345678", True)
+    repo.usuarios["maria"]["ativo"] = ativo
+    return repo
+
+
+# ================================================================= senha e login
+
+def test_hash_nao_guarda_a_senha_e_usa_sal_diferente():
+    a, b = hash_senha("senha-boa-123", iteracoes=RAPIDO), hash_senha("senha-boa-123", iteracoes=RAPIDO)
+    assert a != b and "senha-boa-123" not in a and a.startswith("pbkdf2_sha256$1000$")
+    assert verificar_senha("senha-boa-123", a) and verificar_senha("senha-boa-123", b)
+
+
+def test_senha_errada_ou_hash_invalido_nao_passa():
+    h = hash_senha("senha-boa-123", iteracoes=RAPIDO)
+    assert not verificar_senha("outra-senha", h)
+    for ruim in ("", "lixo", "md5$1$a$b", "pbkdf2_sha256$x$a$b", None):
+        assert verificar_senha("senha-boa-123", ruim) is False
+
+
+def test_senha_curta_e_recusada():
+    with pytest.raises(SenhaFraca):
+        hash_senha("curta")
+
+
+def test_login_correto_devolve_usuario_sem_o_hash():
+    u = autenticar(repo_com_usuario(), " Maria ", "senha-boa-123", LimiteTentativas())
+    assert u["usuario"] == "maria" and u["nome"] == "Maria" and "senha_hash" not in u
+
+
+@pytest.mark.parametrize("usuario,senha", [("maria", "errada"), ("naoexiste", "senha-boa-123"), ("", "x"), ("maria", "")])
+def test_login_invalido_devolve_none(usuario, senha):
+    assert autenticar(repo_com_usuario(), usuario, senha, LimiteTentativas()) is None
+
+
+def test_usuario_desativado_nao_entra_mesmo_com_senha_certa():
+    assert autenticar(repo_com_usuario(ativo=False), "maria", "senha-boa-123", LimiteTentativas()) is None
+
+
+def test_bloqueio_depois_de_varios_erros_vale_ate_para_a_senha_certa_e_expira():
+    t = [0.0]
+    lim, repo = LimiteTentativas(relogio=lambda: t[0]), repo_com_usuario()
+    for _ in range(MAX_ERROS):
+        assert autenticar(repo, "maria", "errada", lim) is None
+    with pytest.raises(LoginBloqueado):
+        autenticar(repo, "maria", "senha-boa-123", lim)
+    t[0] += BLOQUEIO_S + 1
+    assert autenticar(repo, "maria", "senha-boa-123", lim)["usuario"] == "maria"
+
+
+def test_acerto_zera_a_contagem_de_erros():
+    lim, repo = LimiteTentativas(), repo_com_usuario()
+    for _ in range(MAX_ERROS - 1):
+        autenticar(repo, "maria", "errada", lim)
+    assert autenticar(repo, "maria", "senha-boa-123", lim)
+    for _ in range(MAX_ERROS - 1):
+        assert autenticar(repo, "maria", "errada", lim) is None  # nao bloqueou: a contagem recomecou
+
+
+@pytest.mark.parametrize("entrada,esperado", [
+    ("(11) 91234-5678", "5511912345678"), ("11912345678", "5511912345678"), ("+55 11 91234-5678", "5511912345678"),
+    ("1134567890", "551134567890"), ("", None), (None, None), ("12345", None), ("abc", None),
+])
+def test_normalizar_telefone(entrada, esperado):
+    assert normalizar_telefone(entrada) == esperado
+
+
+# ================================================================= acoes (acesso negado sem login)
+
+def msg(repo, status="pendente", canal="shopee", categoria="pre_venda_numeracao", rascunho="Temos do 34 ao 40."):
+    i = repo.inserir_mensagem({"canal": canal, "conta": "shopee_1", "ref_externa": "R", "ultima_msg_id": f"u{len(repo.mensagens)}",
+                               "destinatario": "D", "texto_cliente": "tem 36?", "categoria": categoria,
+                               "categoria_sugerida": categoria, "rascunho": rascunho, "confianca": 0.7})
+    if status != "pendente":
+        repo.atualizar_mensagem(i, status=status)
+    return i
+
+
+USER = {"usuario": "maria", "nome": "Maria"}
+
+
+@pytest.mark.parametrize("sem_login", [None, {}, {"usuario": ""}, {"nome": "x"}])
+def test_sem_login_toda_acao_e_negada_com_403_e_nada_muda(sem_login):
+    repo = RepoMemoria()
+    i = msg(repo)
+    chamadas = [
+        lambda: srv.aprovar(repo, sem_login, i, "oi", "outro"), lambda: srv.descartar(repo, sem_login, i),
+        lambda: srv.voltar_para_revisar(repo, sem_login, "agradecimento"), lambda: srv.resumo_treino(repo, sem_login, CFG),
+        lambda: srv.historico(repo, sem_login), lambda: srv.fila(repo, sem_login),
+    ]
+    for chamada in chamadas:
+        with pytest.raises(srv.AcessoNegado) as e:
+            chamada()
+        assert e.value.status_http == 403
+    assert repo.obter_mensagem(i)["status"] == "pendente"
+
+
+def test_aprovar_sem_mudar_nada_nao_conta_como_edicao():
+    repo = RepoMemoria()
+    i = msg(repo)
+    srv.aprovar(repo, USER, i, "Temos do 34 ao 40.", "pre_venda_numeracao")
+    m = repo.obter_mensagem(i)
+    assert (m["status"], m["resposta_final"], m["editada"]) == ("aprovada", "Temos do 34 ao 40.", False)
+    assert m["contexto"]["agente"]["aprovado_por"] == "maria"
+
+
+def test_aprovar_com_texto_ou_categoria_mudados_marca_editada():
+    repo = RepoMemoria()
+    a, b = msg(repo), msg(repo)
+    srv.aprovar(repo, USER, a, "Temos do 34 ao 41.", "pre_venda_numeracao")
+    srv.aprovar(repo, USER, b, "Temos do 34 ao 40.", "pre_venda_outros")
+    assert repo.obter_mensagem(a)["editada"] and repo.obter_mensagem(b)["editada"]
+    assert repo.obter_mensagem(b)["categoria"] == "pre_venda_outros"
+    assert repo.obter_mensagem(b)["categoria_sugerida"] == "pre_venda_numeracao"  # o que o Claude disse nao se perde
+
+
+def test_aprovar_recusa_texto_vazio_acima_do_limite_categoria_invalida_e_ja_resolvida():
+    repo = RepoMemoria()
+    i = msg(repo, canal="ml_mensagem")
+    with pytest.raises(srv.ErroAcao, match="vazia"):
+        srv.aprovar(repo, USER, i, "   ", "outro")
+    with pytest.raises(srv.ErroAcao, match="limite"):
+        srv.aprovar(repo, USER, i, "a" * (LIMITE_CARACTERES["ml_mensagem"] + 1), "outro")
+    with pytest.raises(srv.ErroAcao, match="Categoria"):
+        srv.aprovar(repo, USER, i, "ok", "inventada")
+    with pytest.raises(srv.ErroAcao, match="nao encontrada"):
+        srv.aprovar(repo, USER, 999, "ok", "outro")
+    srv.aprovar(repo, USER, i, "ok", "outro")
+    with pytest.raises(srv.ErroAcao, match="ja foi resolvida"):
+        srv.aprovar(repo, USER, i, "ok de novo", "outro")
+
+
+def test_mensagem_com_erro_pode_ser_reaprovada_e_limpa_o_erro():
+    repo = RepoMemoria()
+    i = msg(repo, status="erro")
+    repo.atualizar_mensagem(i, erro="token expirado")
+    srv.aprovar(repo, USER, i, "Temos do 34 ao 40.", "pre_venda_numeracao")
+    m = repo.obter_mensagem(i)
+    assert m["status"] == "aprovada" and m["erro"] is None
+
+
+def test_descartar_e_voltar_para_revisar():
+    repo = RepoMemoria()
+    i = msg(repo)
+    srv.descartar(repo, USER, i)
+    m = repo.obter_mensagem(i)
+    assert m["status"] == "descartada" and m["resolvido_em"] and m["contexto"]["agente"]["descartado_por"] == "maria"
+    repo.definir_modo("agradecimento", "auto")
+    srv.voltar_para_revisar(repo, USER, "agradecimento")
+    assert repo.obter_modos()["agradecimento"] == "revisar"
+    srv.voltar_para_revisar(repo, USER, "outro")  # no-op, nao levanta
+
+
+def test_resumo_treino_e_historico():
+    repo = RepoMemoria()
+    for k in range(3):
+        i = msg(repo)
+        repo.atualizar_mensagem(i, status="enviada", editada=(k == 2))
+    linhas = {l["categoria"]: l for l in srv.resumo_treino(repo, USER, CFG)}
+    n = linhas["pre_venda_numeracao"]
+    assert (n["revisoes"], n["sem_edicao"], n["faltam"], round(n["taxa"], 2)) == (3, 2, 17, 0.67)
+    assert linhas["outro"]["promovivel"] is False and linhas["agradecimento"]["taxa"] is None
+    ids = [m["id"] for m in srv.historico(repo, USER)]
+    assert ids == sorted(ids, reverse=True)  # mais recentes primeiro
+
+
+def test_avisos_do_texto_nao_bloqueiam_mas_alertam():
+    assert srv.avisos_do_texto("Temos do 34 ao 40.", "shopee") == []
+    avisos = srv.avisos_do_texto("Sai por R$ 50, chame no WhatsApp", "shopee")
+    assert any("preco" in a for a in avisos) and any("fora da plataforma" in a for a in avisos)
+    assert any("limite" in a for a in srv.avisos_do_texto("a" * 400, "ml_mensagem"))
+
+
+# ================================================================= aprovacao -> envio pelo robo
+
+class CanaisFalso:
+    def __init__(self):
+        self.enviadas = []
+
+    def coletar(self):
+        return Coleta()
+
+    def enviar(self, m, texto):
+        self.enviadas.append((m["canal"], texto))
+
+
+class CerebroFalso:
+    def analisar(self, *a):
+        return Analise("outro", "", 0.0, "", ())
+
+
+def test_aprovacao_no_painel_vira_envio_exemplo_e_conta_para_a_promocao():
+    repo, canais = RepoMemoria(), CanaisFalso()
+    i = msg(repo)
+    srv.aprovar(repo, USER, i, "Temos do 34 ao 41, é só escolher.", "pre_venda_numeracao")
+    executar_ciclo(CFG, repo, canais, CerebroFalso())
+    m = repo.obter_mensagem(i)
+    assert canais.enviadas == [("shopee", "Temos do 34 ao 41, é só escolher.")] and m["status"] == "enviada"
+    assert [e["origem"] for e in repo.exemplos] == ["editado"]
+    assert repo.contagens_treino()["pre_venda_numeracao"] == {"revisoes": 1, "sem_edicao": 0}
+
+
+# ================================================================= aviso no celular
+
+PEND = [{"status": "pendente", "texto_cliente": "SEGREDO-DO-CLIENTE", "id": 1}, {"status": "erro", "id": 2}]
+
+
+def test_texto_do_aviso_so_tem_quantidade_e_link():
+    t = montar_texto(PEND, "https://painel.exemplo")
+    assert "1 mensagem(ns)" in t and "1 resposta(s) com erro" in t and "https://painel.exemplo" in t
+    assert "SEGREDO-DO-CLIENTE" not in t
+    assert "http" not in montar_texto(PEND[:1], None)
+
+
+def test_aviso_vai_para_quem_tem_telefone_e_aviso_ligado():
+    repo, enviados = RepoMemoria(), []
+    repo.salvar_usuario("ana", "Ana", "h", "5511900000001", True)
+    repo.salvar_usuario("bia", "Bia", "h", "5511900000002", False)   # aviso desligado
+    repo.salvar_usuario("caio", "Caio", "h", None, True)             # sem telefone
+    repo.salvar_usuario("duda", "Duda", "h", "5511900000004", True)
+    repo.desativar_usuario("duda")                                    # inativa
+    NotificadorWhatsApp(repo, "https://p", enviar=lambda tel, txt: enviados.append(tel)).avisar(PEND)
+    assert enviados == ["5511900000001"]
+
+
+def test_sem_destinatario_levanta():
+    with pytest.raises(SemDestinatario):
+        NotificadorWhatsApp(RepoMemoria(), enviar=lambda *a: None).avisar(PEND)
+
+
+def test_um_numero_com_problema_nao_impede_os_outros_mas_tudo_falhando_levanta():
+    repo = RepoMemoria()
+    repo.salvar_usuario("ana", "Ana", "h", "1", True)
+    repo.salvar_usuario("bia", "Bia", "h", "2", True)
+    ok = []
+    def parcial(tel, txt):
+        if tel == "1":
+            raise ConnectionError("sem rede")
+        ok.append(tel)
+    NotificadorWhatsApp(repo, enviar=parcial).avisar(PEND)
+    assert ok == ["2"]
+    def tudo_falha(tel, txt):
+        raise ConnectionError("sem rede")
+    with pytest.raises(RuntimeError, match="Nenhum aviso"):
+        NotificadorWhatsApp(repo, enviar=tudo_falha).avisar(PEND)
+
+
+def test_ciclo_sem_destinatario_nao_marca_como_avisada():
+    repo = RepoMemoria()
+    i = msg(repo)
+    executar_ciclo(CFG, repo, CanaisFalso(), CerebroFalso(), NotificadorWhatsApp(repo, enviar=lambda *a: None))
+    assert repo.obter_mensagem(i)["notificada_em"] is None
+
+
+# ================================================================= criar usuario
+
+def test_criar_usuario_guarda_so_o_hash_e_normaliza_telefone():
+    repo = RepoMemoria()
+    r = criar_usuario(repo, " Maria ", "Maria Silva", "senha-boa-123", "(11) 91234-5678")
+    u = repo.obter_usuario("maria")
+    assert r["telefone"] == "5511912345678" and u["avisar"] is True
+    assert "senha-boa-123" not in str(u) and u["senha_hash"].startswith("pbkdf2_sha256$")
+    assert autenticar(repo, "maria", "senha-boa-123", LimiteTentativas())
+
+
+def test_criar_usuario_sem_telefone_fica_sem_aviso_e_valida_entradas():
+    repo = RepoMemoria()
+    criar_usuario(repo, "joao", "João", "senha-boa-123", None)
+    assert repo.obter_usuario("joao")["avisar"] is False and repo.obter_usuario("joao")["telefone"] is None
+    with pytest.raises(ValueError, match="Telefone"):
+        criar_usuario(repo, "x", "X", "senha-boa-123", "123")
+    with pytest.raises(SenhaFraca):
+        criar_usuario(repo, "x", "X", "curta", None)
+    with pytest.raises(ValueError):
+        criar_usuario(repo, "", "X", "senha-boa-123", None)
+
+
+# ================================================================= tela (Streamlit em modo de teste)
+
+def _app():
+    import sys as _s
+    from atendimento.painel_ui import renderizar
+    renderizar(_s.modules["_repo_do_teste"].repo, _s.modules["_repo_do_teste"].config)
+
+
+@pytest.fixture
+def app(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+
+    repo = repo_com_usuario()
+    msg(repo)
+    repo.atualizar_mensagem(1, texto_cliente="TEXTO-PRIVADO-DO-CLIENTE")
+    monkeypatch.setitem(sys.modules, "_repo_do_teste", types.SimpleNamespace(repo=repo, config=CFG))
+    at = AppTest.from_function(_app, default_timeout=30)
+    at.repo = repo
+    return at.run()
+
+
+def _textos(at):
+    return " ".join(str(e.value) for e in list(at.info) + list(at.markdown) + list(at.text_area))
+
+
+def test_tela_sem_login_mostra_so_o_formulario_e_nenhum_dado(app):
+    assert [b.label for b in app.button] == ["Entrar"]
+    assert "TEXTO-PRIVADO-DO-CLIENTE" not in _textos(app) and not app.text_area
+
+
+def test_tela_senha_errada_nao_entra(app):
+    app.text_input[0].set_value("maria")
+    app.text_input[1].set_value("errada")
+    app.button[0].click()
+    app.run()
+    assert [e.value for e in app.error] == ["Usuário ou senha incorretos."]
+    assert "TEXTO-PRIVADO-DO-CLIENTE" not in _textos(app)
+
+
+def test_tela_login_correto_mostra_a_fila_e_aprovar_grava_no_banco(app):
+    app.text_input[0].set_value("maria")
+    app.text_input[1].set_value("senha-boa-123")
+    app.button[0].click()
+    app.run()
+    assert "TEXTO-PRIVADO-DO-CLIENTE" in _textos(app)
+    assert app.text_area[0].value == "Temos do 34 ao 40."
+    aprovar = next(b for b in app.button if b.label == "Aprovar e enviar")
+    app.text_area[0].set_value("Temos do 34 ao 40, pode escolher.")
+    aprovar.click()
+    app.run()
+    m = app.repo.obter_mensagem(1)
+    assert m["status"] == "aprovada" and m["editada"] and m["contexto"]["agente"]["aprovado_por"] == "maria"
+    assert any("Aprovada" in s.value for s in app.success)

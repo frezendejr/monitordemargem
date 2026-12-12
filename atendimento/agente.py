@@ -20,6 +20,7 @@ from atendimento.canais.hub import Canais
 from atendimento.cerebro import Cerebro
 from atendimento.ciclo import executar_ciclo
 from atendimento.config import Config
+from atendimento.notificacao import NotificadorWhatsApp
 from atendimento.repositorio import RepoSupabase
 
 logger = logging.getLogger("atendimento.agente")
@@ -27,7 +28,7 @@ logger = logging.getLogger("atendimento.agente")
 
 def montar(config: Config, notificador=None):
     repo = RepoSupabase()
-    return repo, Canais(config), Cerebro(config, repo), notificador
+    return repo, Canais(config), Cerebro(config, repo), notificador or NotificadorWhatsApp(repo)
 
 
 def main(argv: list[str] | None = None) -> None:

@@ -159,3 +159,32 @@ def test_supabase_outro_nao_vira_auto_sem_chamar_a_rede():
     with pytest.raises(ValueError):
         repo.definir_modo("outro", "auto")
     assert http.chamadas == []
+
+
+def test_supabase_listar_mensagens_com_varios_status_e_mais_recentes_primeiro():
+    http = _Http([])
+    repo = RepoSupabase("https://x.supabase.co", "K", http)
+    repo.listar_mensagens(["enviada", "descartada"], 50, recentes=True)
+    repo.listar_mensagens("pendente")
+    repo.listar_mensagens()
+    p1, p2, p3 = (c[2]["params"] for c in http.chamadas)
+    assert p1["status"] == "in.(enviada,descartada)" and p1["order"] == "id.desc" and p1["limit"] == 50
+    assert p2["status"] == "eq.pendente" and p2["order"] == "id.asc"
+    assert "status" not in p3
+
+
+def test_supabase_desativar_usuario_e_erro_se_nao_existe():
+    http = _Http([{"usuario": "maria", "ativo": False}])
+    repo = RepoSupabase("https://x.supabase.co", "K", http)
+    repo.desativar_usuario("maria")
+    metodo, url, kw = http.chamadas[0]
+    assert metodo == "patch" and url.endswith("/atendimento_usuarios")
+    assert kw["params"] == {"usuario": "eq.maria"} and kw["json"] == {"ativo": False}
+    http.resposta = []  # nenhuma linha afetada
+    with pytest.raises(KeyError):
+        repo.desativar_usuario("fantasma")
+
+
+def test_memoria_desativar_usuario_desconhecido_e_erro():
+    with pytest.raises(KeyError):
+        RepoMemoria().desativar_usuario("fantasma")

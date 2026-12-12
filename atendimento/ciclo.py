@@ -12,6 +12,7 @@ from atendimento.cerebro import ErroCerebro
 from atendimento.config import Config
 from atendimento.decisao import decidir
 from atendimento.modelos import CATEGORIA_NUNCA_AUTO, familia_canal
+from atendimento.notificacao import SemDestinatario
 from atendimento.promocao import avaliar_promocoes
 from atendimento.repositorio import agora_iso
 
@@ -124,6 +125,9 @@ def avisar_equipe(repo, notificador: Notificador | None, resumo: Resumo) -> None
         return
     try:
         notificador.avisar(pendentes)
+    except SemDestinatario as exc:
+        logger.warning("Equipe nao avisada: %s", exc)
+        return
     except Exception:
         logger.exception("Nao consegui avisar a equipe; tento de novo no proximo ciclo")
         return

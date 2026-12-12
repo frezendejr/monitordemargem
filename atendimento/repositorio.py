@@ -33,7 +33,7 @@ class Repositorio(Protocol):
     def inserir_mensagem(self, dados: dict) -> int | None: ...
     def mensagem_existe(self, canal: str, conta: str, ultima_msg_id: str) -> bool: ...
     def obter_mensagem(self, id_: int) -> dict | None: ...
-    def listar_mensagens(self, status: str | None = None, limite: int = 100) -> list[dict]: ...
+    def listar_mensagens(self, status: str | list[str] | None = None, limite: int = 100, recentes: bool = False) -> list[dict]: ...
     def atualizar_mensagem(self, id_: int, **campos) -> None: ...
     def listar_exemplos(self, categoria: str, canal: str, limite: int = 4) -> list[dict]: ...
     def inserir_exemplo(self, categoria: str, canal: str | None, pergunta: str, resposta: str, origem: str) -> None: ...
@@ -44,6 +44,7 @@ class Repositorio(Protocol):
     def obter_usuario(self, usuario: str) -> dict | None: ...
     def listar_usuarios(self, so_ativos: bool = True) -> list[dict]: ...
     def salvar_usuario(self, usuario: str, nome: str, senha_hash: str, telefone: str | None, avisar: bool = True) -> None: ...
+    def desativar_usuario(self, usuario: str) -> None: ...
 
 
 def _validar_modo(categoria: str, modo: str) -> None:
@@ -122,9 +123,11 @@ class RepoMemoria:
         m = self.mensagens.get(id_)
         return dict(m) if m else None
 
-    def listar_mensagens(self, status: str | None = None, limite: int = 100) -> list[dict]:
-        itens = [m for m in self.mensagens.values() if status is None or m["status"] == status]
-        itens.sort(key=lambda m: m["id"])
+    def listar_mensagens(self, status: str | list[str] | None = None, limite: int = 100, recentes: bool = False) -> list[dict]:
+        """Mais antigas primeiro; com recentes=True, as mais novas primeiro (historico)."""
+        aceitos = None if status is None else ([status] if isinstance(status, str) else list(status))
+        itens = [m for m in self.mensagens.values() if aceitos is None or m["status"] in aceitos]
+        itens.sort(key=lambda m: m["id"], reverse=recentes)
         return [dict(m) for m in itens[:limite]]
 
     def atualizar_mensagem(self, id_: int, **campos) -> None:
@@ -175,6 +178,11 @@ class RepoMemoria:
             "telefone": telefone, "avisar": avisar, "ativo": True,
         }
 
+    def desativar_usuario(self, usuario: str) -> None:
+        if usuario not in self.usuarios:
+            raise KeyError(usuario)
+        self.usuarios[usuario]["ativo"] = False
+
 
 class RepoSupabase:
     """PostgREST com a chave service role (as tabelas nao tem policy anon)."""
@@ -219,10 +227,12 @@ class RepoSupabase:
         linhas = self._get("atendimento_mensagens", {"select": "*", "id": f"eq.{id_}"})
         return linhas[0] if linhas else None
 
-    def listar_mensagens(self, status: str | None = None, limite: int = 100) -> list[dict]:
-        params = {"select": "*", "order": "id.asc", "limit": limite}
-        if status:
+    def listar_mensagens(self, status: str | list[str] | None = None, limite: int = 100, recentes: bool = False) -> list[dict]:
+        params = {"select": "*", "order": "id.desc" if recentes else "id.asc", "limit": limite}
+        if isinstance(status, str):
             params["status"] = f"eq.{status}"
+        elif status:
+            params["status"] = f"in.({','.join(status)})"
         return self._get("atendimento_mensagens", params)
 
     def atualizar_mensagem(self, id_: int, **campos) -> None:
@@ -296,3 +306,12 @@ class RepoSupabase:
             headers=self._h("resolution=merge-duplicates"), timeout=20,
         )
         r.raise_for_status()
+
+    def desativar_usuario(self, usuario: str) -> None:
+        r = self.http.patch(
+            f"{self.url}/rest/v1/atendimento_usuarios", params={"usuario": f"eq.{usuario}"}, json={"ativo": False},
+            headers=self._h("return=representation"), timeout=20,
+        )
+        r.raise_for_status()
+        if not r.json():
+            raise KeyError(usuario)
