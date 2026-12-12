@@ -62,7 +62,7 @@ sudo systemctl enable --now atendimento
 journalctl -u atendimento -f     # acompanhar
 ```
 
-Antes de ligar o serviço, rode `python -m atendimento.agente --uma-vez` e confira o log. Para desligar um canal sem mexer no outro, ponha `SHOPEE_ATIVO=0` ou `ML_ATIVO=0` e reinicie.
+Antes de ligar o serviço, rode o teste de conexão (seção 7) e depois `python -m atendimento.agente --uma-vez`, conferindo o log. Para desligar um canal sem mexer no outro, ponha `SHOPEE_ATIVO=0` ou `ML_ATIVO=0` e reinicie.
 
 ## 3. Painel no Streamlit Cloud
 
@@ -105,6 +105,40 @@ Se ninguém tiver telefone cadastrado, o robô só registra um aviso no log e a 
 3. Entre no painel, aprove ou corrija. Cada aprovação vira exemplo para as próximas respostas.
 4. Acompanhe em *Treino*. Uma categoria só passa a responder sozinha depois de 20 revisões com 90% ou mais sem edição. "Outro" nunca passa. Dá para voltar uma categoria para "revisar" a qualquer momento.
 
-## O que ainda não foi confirmado numa conta real
+## 7. Teste de conexão (antes de ligar qualquer canal)
 
-Os nomes de campos da API de mensagens do Mercado Livre e do chat da Shopee foram escritos a partir da documentação e ainda não foram conferidos com dados reais. O passo 7 (comando de teste de conexão, que só lista mensagens sem enviar nada) serve para confirmar isso e as permissões dos apps. Enquanto isso não for feito, não ligue os canais em produção.
+Os nomes de campos da API de mensagens do Mercado Livre e do chat da Shopee foram escritos a partir da documentação e ainda não foram conferidos com dados reais. Este comando confere, **só lendo**:
+
+```bash
+cd ~/margin-monitor
+./.venv/bin/python -m atendimento.teste_conexao                    # todas as contas
+./.venv/bin/python -m atendimento.teste_conexao --canal ml         # só Mercado Livre
+./.venv/bin/python -m atendimento.teste_conexao --conta shopee_1 --amostra 3
+```
+
+Rode na **VM**, onde estão os tokens. Ele ignora `SHOPEE_ATIVO`/`ML_ATIVO` e olha todas as contas listadas em `ML_CONTAS` e `SHOPEE_LOJAS`.
+
+**Não envia nada.** O cliente passa por um filtro que só deixa passar métodos de leitura; enviar, responder e marcar como lida são bloqueados no código.
+
+**A saída pode ser colada no chat**: mostra só nomes de campo, tipos e quantidades. Nenhum texto, nome, id ou telefone de cliente é impresso.
+
+O que cada marca quer dizer:
+
+| Marca | Significado |
+|---|---|
+| `[OK]` | Conferido |
+| `[ATENCAO]` | Não deu para conferir (ex.: não havia mensagem para olhar) ou um campo que o robô usa não apareceu |
+| `[FALHOU]` | Token recusado, app sem permissão de mensagens/chat, ou ler a conversa a marcou como lida |
+
+Pontos que o teste confirma:
+
+1. Token e permissão de cada conta (Mercado Livre: perguntas e mensagens pós-venda; Shopee: Seller Chat).
+2. Se os campos que o robô lê existem com esses nomes.
+3. Se **ler uma conversa do Mercado Livre não a marca como lida** (`mark_as_read=false`). Para não correr risco, ele lê uma conversa por vez e confere a lista de não lidas depois de cada uma; se uma sumir, para na hora. Neste caso, no pior cenário, **uma** conversa fica como lida no Mercado Livre (responda por lá).
+4. Se há conversa mediada (`/conversations/`) que exige `ML_AGENT_USER_ID`.
+
+Contas sem mensagem nova aparecem como `[ATENCAO]` ("estrutura não conferida"). Na Shopee o teste olha conversas já lidas para conferir a estrutura. No Mercado Livre peça uma mensagem de teste de outra conta e rode de novo.
+
+O teste pode renovar um token vencido (é normal e usa a mesma trava do monitor).
+
+Só ligue um canal quando todas as contas dele estiverem sem `[FALHOU]` e com os `[ATENCAO]` entendidos.

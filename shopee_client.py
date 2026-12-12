@@ -304,12 +304,13 @@ class ShopeeClient:
     # Nomes de campo seguem a documentacao do SellerChat v2; o comando de teste
     # de conexao do agente (so leitura) confere se batem com a conta real.
 
-    def listar_conversas_nao_lidas(self, page_size: int = 25) -> list[dict]:
+    def listar_conversas_nao_lidas(self, page_size: int = 25, tipo: str = "unread") -> list[dict]:
         """/api/v2/sellerchat/get_conversation_list com type=unread - so a
-        primeira pagina (as mais recentes); o ciclo roda a cada minuto."""
+        primeira pagina (as mais recentes); o ciclo roda a cada minuto.
+        `tipo="all"` (so o teste de conexao usa) lista tambem as ja lidas."""
         resp = self._get(
             "/api/v2/sellerchat/get_conversation_list",
-            {"direction": "latest", "type": "unread", "page_size": page_size},
+            {"direction": "latest", "type": tipo, "page_size": page_size},
         )
         return (resp.get("response") or {}).get("conversations") or []
 
