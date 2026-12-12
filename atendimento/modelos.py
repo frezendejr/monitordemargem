@@ -18,7 +18,8 @@ CATEGORIAS = (
 )
 CATEGORIA_NUNCA_AUTO = "outro"  # sempre revisa, nunca e promovida
 
-STATUS = ("pendente", "enviada", "enviada_auto", "descartada", "erro")
+# aprovada = a pessoa aprovou no painel e o robo (que tem os tokens) ainda vai enviar.
+STATUS = ("pendente", "aprovada", "enviada", "enviada_auto", "descartada", "erro")
 MODOS = ("revisar", "auto")
 ORIGENS_EXEMPLO = ("seed", "aprovado", "editado")
 

@@ -23,7 +23,7 @@ create table if not exists public.atendimento_mensagens (
   nota_interna text,
   resposta_final text,
   status text not null default 'pendente'
-    check (status in ('pendente', 'enviada', 'enviada_auto', 'descartada', 'erro')),
+    check (status in ('pendente', 'aprovada', 'enviada', 'enviada_auto', 'descartada', 'erro')),
   editada boolean not null default false,
   erro text,
   notificada_em timestamptz,           -- quando o funcionario foi avisado no celular

@@ -36,6 +36,8 @@ class Config:
     taxa_aprovacao: float = 0.9
     confianca_minima: float = 0.8
     promocao_automatica: bool = True
+    # Maximo de mensagens novas analisadas por ciclo (protege custo/tempo quando ha fila acumulada)
+    max_por_ciclo: int = 20
     # Contas que o agente atende (chaves do config.yaml). Uma conta sem token autorizado so gera
     # erro registrado no ciclo; nao derruba as outras.
     ml_contas: tuple[str, ...] = ("meli_conta_1", "meli_conta_2", "meli_conta_3", "meli_conta_4")
@@ -55,6 +57,7 @@ class Config:
             taxa_aprovacao=_num(e.get("TAXA_APROVACAO"), 0.9),
             confianca_minima=_num(e.get("CONFIANCA_MINIMA"), 0.8),
             promocao_automatica=_bool(e.get("PROMOCAO_AUTOMATICA"), True),
+            max_por_ciclo=max(1, int(_num(e.get("MAX_POR_CICLO"), 20))),
             ml_contas=_lista(e.get("ML_CONTAS"), cls.ml_contas),
             shopee_lojas=_lista(e.get("SHOPEE_LOJAS"), cls.shopee_lojas),
             shopee_ambiente="test" if (e.get("SHOPEE_AMBIENTE") or "").strip().lower() == "test" else "prod",
