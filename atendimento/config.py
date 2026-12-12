@@ -20,6 +20,11 @@ def _num(valor: str | None, padrao: float) -> float:
         return padrao
 
 
+def _lista(valor: str | None, padrao: tuple[str, ...]) -> tuple[str, ...]:
+    itens = tuple(x.strip() for x in (valor or "").split(",") if x.strip())
+    return itens or padrao
+
+
 @dataclass(frozen=True)
 class Config:
     modelo: str = "claude-sonnet-5-5"
@@ -31,6 +36,11 @@ class Config:
     taxa_aprovacao: float = 0.9
     confianca_minima: float = 0.8
     promocao_automatica: bool = True
+    # Contas que o agente atende (chaves do config.yaml). Uma conta sem token autorizado so gera
+    # erro registrado no ciclo; nao derruba as outras.
+    ml_contas: tuple[str, ...] = ("meli_conta_1", "meli_conta_2", "meli_conta_3", "meli_conta_4")
+    shopee_lojas: tuple[str, ...] = ("shopee_1", "shopee_2")
+    shopee_ambiente: str = "prod"
 
     @classmethod
     def do_ambiente(cls, env: dict | None = None) -> "Config":
@@ -45,4 +55,7 @@ class Config:
             taxa_aprovacao=_num(e.get("TAXA_APROVACAO"), 0.9),
             confianca_minima=_num(e.get("CONFIANCA_MINIMA"), 0.8),
             promocao_automatica=_bool(e.get("PROMOCAO_AUTOMATICA"), True),
+            ml_contas=_lista(e.get("ML_CONTAS"), cls.ml_contas),
+            shopee_lojas=_lista(e.get("SHOPEE_LOJAS"), cls.shopee_lojas),
+            shopee_ambiente="test" if (e.get("SHOPEE_AMBIENTE") or "").strip().lower() == "test" else "prod",
         )

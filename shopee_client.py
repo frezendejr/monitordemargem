@@ -44,6 +44,8 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+from token_lock import trava_renovacao
+
 logger = logging.getLogger(__name__)
 
 
@@ -242,10 +244,16 @@ class ShopeeClient:
         # access_token dura 4h (documentado pela Shopee) - renova com 5min de folga.
         expira_em = tokens["obtido_em"] + tokens.get("expire_in", 4 * 3600) - 300
         if time.time() >= expira_em:
-            logger.info("[%s] Access token expirado/perto de expirar - renovando", self.loja)
-            tokens = _renovar_com_refresh_token(
-                self.loja, self.partner_id, self.partner_key, tokens["refresh_token"], tokens["shop_id"], self.ambiente
-            )
+            # Trava entre processos (monitor x agente de atendimento): quem chega depois
+            # relê os tokens e reaproveita os que o outro acabou de renovar.
+            with trava_renovacao(f"shopee_{self.loja}"):
+                tokens = _carregar_tokens(self.loja) or tokens
+                if time.time() >= tokens["obtido_em"] + tokens.get("expire_in", 4 * 3600) - 300:
+                    logger.info("[%s] Access token expirado/perto de expirar - renovando", self.loja)
+                    tokens = _renovar_com_refresh_token(
+                        self.loja, self.partner_id, self.partner_key, tokens["refresh_token"], tokens["shop_id"],
+                        self.ambiente,
+                    )
         return tokens
 
     def _get(self, path: str, params: dict | None = None) -> dict:
@@ -268,6 +276,67 @@ class ShopeeClient:
         if dados.get("error"):
             raise ShopeeApiError(f"Erro da API Shopee em {path}: {dados}")
         return dados
+
+    def _post(self, path: str, corpo: dict, params: dict | None = None) -> dict:
+        """POST assinado (mesma assinatura do _get; os parametros de
+        autenticacao vao na query e o payload vai em JSON no corpo)."""
+        tokens = self._tokens_validos()
+        timestamp = int(time.time())
+        base_string = f"{self.partner_id}{path}{timestamp}{tokens['access_token']}{tokens['shop_id']}"
+        sign = _assinar(self.partner_key, base_string)
+        query = {
+            "partner_id": self.partner_id,
+            "timestamp": timestamp,
+            "sign": sign,
+            "access_token": tokens["access_token"],
+            "shop_id": tokens["shop_id"],
+            **(params or {}),
+        }
+        resp = requests.post(f"{_base_url(self.ambiente)}{path}", params=query, json=corpo, timeout=30)
+        if not resp.ok:
+            raise ShopeeApiError(f"Falha em {path}: {resp.status_code} {resp.text}")
+        dados = resp.json()
+        if dados.get("error"):
+            raise ShopeeApiError(f"Erro da API Shopee em {path}: {dados}")
+        return dados
+
+    # --- Atendimento (Seller Chat) ---------------------------------------
+    # Nomes de campo seguem a documentacao do SellerChat v2; o comando de teste
+    # de conexao do agente (so leitura) confere se batem com a conta real.
+
+    def listar_conversas_nao_lidas(self, page_size: int = 25) -> list[dict]:
+        """/api/v2/sellerchat/get_conversation_list com type=unread - so a
+        primeira pagina (as mais recentes); o ciclo roda a cada minuto."""
+        resp = self._get(
+            "/api/v2/sellerchat/get_conversation_list",
+            {"direction": "latest", "type": "unread", "page_size": page_size},
+        )
+        return (resp.get("response") or {}).get("conversations") or []
+
+    def obter_mensagens_conversa(self, conversation_id: str, page_size: int = 20) -> list[dict]:
+        """/api/v2/sellerchat/get_message - as ultimas `page_size` mensagens da
+        conversa, da mais antiga pra mais nova."""
+        resp = self._get(
+            "/api/v2/sellerchat/get_message",
+            {"conversation_id": conversation_id, "page_size": page_size},
+        )
+        mensagens = list((resp.get("response") or {}).get("messages") or [])
+        mensagens.sort(key=lambda m: m.get("created_timestamp") or 0)
+        return mensagens
+
+    def enviar_mensagem(self, to_id: str | int, texto: str) -> dict:
+        """/api/v2/sellerchat/send_message (texto) para o comprador `to_id`."""
+        return self._post(
+            "/api/v2/sellerchat/send_message",
+            {"to_id": int(to_id), "message_type": "text", "content": {"text": texto}},
+        )
+
+    def marcar_conversa_lida(self, conversation_id: str, ultima_mensagem_id: str) -> dict:
+        """/api/v2/sellerchat/read_conversation - marca como lida ate a mensagem."""
+        return self._post(
+            "/api/v2/sellerchat/read_conversation",
+            {"conversation_id": int(conversation_id), "last_read_message_id": str(ultima_mensagem_id)},
+        )
 
     def obter_lista_pedidos(
         self,

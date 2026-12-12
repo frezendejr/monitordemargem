@@ -37,6 +37,8 @@ from pathlib import Path
 import requests
 from dotenv import load_dotenv
 
+from token_lock import trava_renovacao
+
 logger = logging.getLogger(__name__)
 
 
@@ -205,10 +207,85 @@ class MLClient:
         # Renova com uma margem de seguranca de 5 minutos.
         expira_em = tokens["obtido_em"] + tokens["expires_in"] - 300
         if time.time() >= expira_em:
-            logger.info("[%s] Access token expirado/perto de expirar - renovando", self.conta)
-            tokens = _renovar_com_refresh_token(self.conta, self.app_id, self.client_secret, tokens["refresh_token"])
+            # O refresh_token e de uso unico: com a trava, o monitor e o agente de
+            # atendimento nao renovam ao mesmo tempo (quem chega depois reutiliza o novo).
+            with trava_renovacao(f"ml_{self.conta}"):
+                tokens = _carregar_tokens(self.conta) or tokens
+                if time.time() >= tokens["obtido_em"] + tokens["expires_in"] - 300:
+                    logger.info("[%s] Access token expirado/perto de expirar - renovando", self.conta)
+                    tokens = _renovar_com_refresh_token(
+                        self.conta, self.app_id, self.client_secret, tokens["refresh_token"]
+                    )
 
         return tokens["access_token"]
+
+    # --- Atendimento: perguntas e mensagens pos-venda ---------------------
+
+    def _requisitar(self, metodo: str, caminho: str, **kw) -> dict:
+        """Chamada autenticada generica (usada pelo atendimento). Erro HTTP vira MLApiError."""
+        resp = requests.request(
+            metodo,
+            f"{BASE_URL}{caminho}",
+            headers={"Authorization": f"Bearer {self._access_token_valido()}"},
+            timeout=30,
+            **kw,
+        )
+        if not resp.ok:
+            raise MLApiError(f"{metodo} {caminho} falhou: {resp.status_code} {resp.text}")
+        return resp.json() if resp.content else {}
+
+    def obter_seller_id(self) -> int:
+        """ID do vendedor desta conta (/users/me), guardado em memoria."""
+        if getattr(self, "_seller_id", None) is None:
+            self._seller_id = int(self._requisitar("GET", "/users/me")["id"])
+        return self._seller_id
+
+    def listar_perguntas_sem_resposta(self, limite: int = 50) -> list[dict]:
+        """/questions/search?status=UNANSWERED - perguntas publicas ainda sem resposta (mais antigas primeiro)."""
+        corpo = self._requisitar(
+            "GET",
+            "/questions/search",
+            params={
+                "seller_id": self.obter_seller_id(),
+                "status": "UNANSWERED",
+                "api_version": 4,
+                "sort_fields": "date_created",
+                "sort_types": "ASC",
+                "limit": limite,
+            },
+        )
+        return corpo.get("questions") or []
+
+    def responder_pergunta(self, question_id: str | int, texto: str) -> dict:
+        """POST /answers - responde a pergunta publica."""
+        return self._requisitar("POST", "/answers", json={"question_id": int(question_id), "text": texto})
+
+    def listar_mensagens_nao_lidas(self) -> list[dict]:
+        """/messages/unread (pos-venda, como vendedor): [{"resource": "/packs/.../sellers/...", "count": n}]."""
+        corpo = self._requisitar("GET", "/messages/unread", params={"role": "seller", "tag": "post_sale"})
+        return corpo.get("results") or []
+
+    def obter_mensagens(self, resource: str, marcar_lida: bool = False) -> dict:
+        """GET /messages{resource}. Por padrao NAO marca como lida (mark_as_read=false):
+        se o robo cair antes de gravar, a mensagem continua na lista de nao lidas."""
+        return self._requisitar(
+            "GET",
+            f"/messages{resource}",
+            params={"tag": "post_sale", "mark_as_read": "true" if marcar_lida else "false"},
+        )
+
+    def enviar_mensagem(self, caminho: str, destinatario_id: str | int, texto: str) -> dict:
+        """POST /messages{caminho}?tag=post_sale - envia a mensagem ao `destinatario_id`."""
+        return self._requisitar(
+            "POST",
+            f"/messages{caminho}",
+            params={"tag": "post_sale"},
+            json={
+                "from": {"user_id": str(self.obter_seller_id())},
+                "to": {"user_id": str(destinatario_id)},
+                "text": texto,
+            },
+        )
 
     def obter_pedido(self, order_id: str) -> dict:
         access_token = self._access_token_valido()
