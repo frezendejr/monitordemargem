@@ -17,15 +17,26 @@ Os dois arquivos SQL já foram aplicados no Supabase: `supabase_schema_atendimen
 
 ## 2. Robô na VM
 
-Os caminhos abaixo são exemplos. Use os mesmos do monitor de margem.
+A pasta do monitor na VM (`~/margin-monitor`) **não é um repositório git**: foi copiada à mão e é uma versão antiga. Por isso o agente fica numa pasta própria, `~/atendimento`, ao lado dela, e o monitor não é tocado. A pasta usa o `.env` e o `config.yaml` do monitor por link simbólico (sem copiar segredo), e os tokens ficam no Supabase (a VM roda com `MARGIN_MONITOR_CLOUD=1`), então não há token duplicado.
+
+Enviar ou atualizar o código a partir do seu computador (Git Bash, ou `cmd /c` no PowerShell, porque o pipe do PowerShell estraga arquivos binários). Só vão os arquivos já commitados, nenhum segredo:
 
 ```bash
-cd ~/margin-monitor
-git pull
+cd margin-monitor
+git archive HEAD | ssh -i ~/.ssh/oracle-margin-monitor.key ubuntu@136.248.90.107 "mkdir -p ~/atendimento && tar -x -C ~/atendimento"
+```
+
+Na primeira vez, na VM:
+
+```bash
+cd ~/atendimento
+ln -s ~/margin-monitor/.env .env
+ln -s ~/margin-monitor/config.yaml config.yaml
+python3 -m venv .venv
 ./.venv/bin/pip install -r requirements-atendimento.txt
 ```
 
-Acrescente ao `.env` **da VM** (nunca copie o `.env` do seu computador):
+Acrescente ao `.env` **da VM** (que é o mesmo arquivo do monitor; nunca copie o `.env` do seu computador):
 
 ```
 ANTHROPIC_API_KEY=...            # só aqui, nunca no chat nem no Streamlit
@@ -47,8 +58,8 @@ Wants=network-online.target
 
 [Service]
 User=ubuntu
-WorkingDirectory=/home/ubuntu/margin-monitor
-ExecStart=/home/ubuntu/margin-monitor/.venv/bin/python -m atendimento.agente
+WorkingDirectory=/home/ubuntu/atendimento
+ExecStart=/home/ubuntu/atendimento/.venv/bin/python -m atendimento.agente
 Restart=on-failure
 RestartSec=30
 
@@ -110,7 +121,7 @@ Se ninguém tiver telefone cadastrado, o robô só registra um aviso no log e a 
 Os nomes de campos da API de mensagens do Mercado Livre e do chat da Shopee foram escritos a partir da documentação e ainda não foram conferidos com dados reais. Este comando confere, **só lendo**:
 
 ```bash
-cd ~/margin-monitor
+cd ~/atendimento
 ./.venv/bin/python -m atendimento.teste_conexao                    # todas as contas
 ./.venv/bin/python -m atendimento.teste_conexao --canal ml         # só Mercado Livre
 ./.venv/bin/python -m atendimento.teste_conexao --conta shopee_1 --amostra 3
