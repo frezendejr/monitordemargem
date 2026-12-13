@@ -43,7 +43,9 @@ class Repositorio(Protocol):
     def contagens_treino(self) -> dict[str, dict[str, int]]: ...
     def obter_usuario(self, usuario: str) -> dict | None: ...
     def listar_usuarios(self, so_ativos: bool = True) -> list[dict]: ...
-    def salvar_usuario(self, usuario: str, nome: str, senha_hash: str, telefone: str | None, avisar: bool = True) -> None: ...
+    def salvar_usuario(self, usuario: str, nome: str, senha_hash: str, telefone: str | None, avisar: bool = True,
+                       **acessos) -> None: ...
+    def atualizar_usuario(self, usuario: str, **campos) -> None: ...
     def desativar_usuario(self, usuario: str) -> None: ...
 
 
@@ -54,6 +56,16 @@ def _validar_modo(categoria: str, modo: str) -> None:
         raise ValueError(f"Modo invalido: {modo}")
     if categoria == CATEGORIA_NUNCA_AUTO and modo != "revisar":
         raise ValueError('A categoria "outro" sempre revisa e nunca pode ser promovida')
+
+
+CAMPOS_ACESSO = ("acesso_atendimento", "acesso_monitor", "admin")
+CAMPOS_EDITAVEIS = CAMPOS_ACESSO + ("ativo", "nome", "telefone", "avisar")
+
+
+def _validar_campos_usuario(campos: dict, permitidos: tuple[str, ...]) -> None:
+    extras = set(campos) - set(permitidos)
+    if extras:
+        raise ValueError(f"Campo de usuario invalido: {', '.join(sorted(extras))}")
 
 
 def _validar_status(status: str) -> None:
@@ -172,11 +184,21 @@ class RepoMemoria:
     def listar_usuarios(self, so_ativos: bool = True) -> list[dict]:
         return [dict(u) for u in self.usuarios.values() if u["ativo"] or not so_ativos]
 
-    def salvar_usuario(self, usuario: str, nome: str, senha_hash: str, telefone: str | None, avisar: bool = True) -> None:
+    def salvar_usuario(self, usuario: str, nome: str, senha_hash: str, telefone: str | None, avisar: bool = True,
+                       **acessos) -> None:
+        _validar_campos_usuario(acessos, CAMPOS_ACESSO)
+        antigo = self.usuarios.get(usuario, {})
         self.usuarios[usuario] = {
-            "usuario": usuario, "nome": nome, "senha_hash": senha_hash,
+            **antigo, "usuario": usuario, "nome": nome, "senha_hash": senha_hash,
             "telefone": telefone, "avisar": avisar, "ativo": True,
+            **{k: v for k, v in acessos.items() if v is not None},
         }
+
+    def atualizar_usuario(self, usuario: str, **campos) -> None:
+        _validar_campos_usuario(campos, CAMPOS_EDITAVEIS)
+        if usuario not in self.usuarios:
+            raise KeyError(usuario)
+        self.usuarios[usuario].update(campos)
 
     def desativar_usuario(self, usuario: str) -> None:
         if usuario not in self.usuarios:
@@ -299,13 +321,26 @@ class RepoSupabase:
             params["ativo"] = "eq.true"
         return self._get("atendimento_usuarios", params)
 
-    def salvar_usuario(self, usuario: str, nome: str, senha_hash: str, telefone: str | None, avisar: bool = True) -> None:
+    def salvar_usuario(self, usuario: str, nome: str, senha_hash: str, telefone: str | None, avisar: bool = True,
+                       **acessos) -> None:
+        _validar_campos_usuario(acessos, CAMPOS_ACESSO)
+        corpo = {"usuario": usuario, "nome": nome, "senha_hash": senha_hash, "telefone": telefone, "avisar": avisar,
+                 "ativo": True, **{k: v for k, v in acessos.items() if v is not None}}
         r = self.http.post(
-            f"{self.url}/rest/v1/atendimento_usuarios?on_conflict=usuario",
-            json={"usuario": usuario, "nome": nome, "senha_hash": senha_hash, "telefone": telefone, "avisar": avisar, "ativo": True},
+            f"{self.url}/rest/v1/atendimento_usuarios?on_conflict=usuario", json=corpo,
             headers=self._h("resolution=merge-duplicates"), timeout=20,
         )
         r.raise_for_status()
+
+    def atualizar_usuario(self, usuario: str, **campos) -> None:
+        _validar_campos_usuario(campos, CAMPOS_EDITAVEIS)
+        r = self.http.patch(
+            f"{self.url}/rest/v1/atendimento_usuarios", params={"usuario": f"eq.{usuario}"}, json=campos,
+            headers=self._h("return=representation"), timeout=20,
+        )
+        r.raise_for_status()
+        if not r.json():
+            raise KeyError(usuario)
 
     def desativar_usuario(self, usuario: str) -> None:
         r = self.http.patch(

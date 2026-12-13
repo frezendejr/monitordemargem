@@ -30,3 +30,12 @@ def test_bloqueia_depois_de_varios_erros():
     for _ in range(5):
         validar_acesso(repo, "junior", "x", perm, lim)
     assert "Muitas tentativas" in validar_acesso(repo, "junior", "senha-forte-123", perm, lim)[1]
+
+
+def test_acesso_vem_da_marca_monitor_do_usuario_mesmo_sem_lista_nos_secrets():
+    repo = _repo()
+    repo.atualizar_usuario("ana", acesso_monitor=True)
+    ok, erro = validar_acesso(repo, "ana", "outra-senha-123", frozenset(), LimiteTentativas())
+    assert ok and erro is None
+    repo.atualizar_usuario("ana", acesso_monitor=False)
+    assert validar_acesso(repo, "ana", "outra-senha-123", frozenset(), LimiteTentativas())[0] is None

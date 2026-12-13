@@ -393,3 +393,69 @@ def test_ensinar_grava_exemplo_editado_e_valida():
         with pytest.raises(s.ErroAcao):
             s.ensinar(repo, u, "shopee", categoria, pergunta, resposta)
     assert len(repo.exemplos) == 1
+
+
+def _repo_com_admin():
+    from atendimento.auth import hash_senha
+
+    repo = RepoMemoria()
+    repo.salvar_usuario("junior", "Junior", hash_senha("senha-forte-123"), None, False, admin=True, acesso_monitor=True)
+    repo.salvar_usuario("ana", "Ana", hash_senha("outra-senha-123"), None, False)
+    return repo
+
+
+def test_gerenciar_usuarios_exige_admin_conferido_no_banco():
+    import pytest
+    from atendimento import painel_servico as s
+
+    repo = _repo_com_admin()
+    with pytest.raises(s.AcessoNegado):
+        s.listar_usuarios(repo, {"usuario": "ana", "admin": True})  # sessao diz admin, o banco nao
+    with pytest.raises(s.AcessoNegado):
+        s.salvar_usuario(repo, None, "x1x", "X", "senha-boa-123", None, True, False, False)
+    lista = s.listar_usuarios(repo, {"usuario": "junior"})
+    assert [u["usuario"] for u in lista] == ["ana", "junior"] and all("senha_hash" not in u for u in lista)
+
+
+def test_admin_cria_edita_troca_senha_e_nao_se_tranca_para_fora():
+    import pytest
+    from atendimento import painel_servico as s
+    from atendimento.auth import autenticar, LimiteTentativas
+
+    repo, eu = _repo_com_admin(), {"usuario": "junior"}
+    assert s.salvar_usuario(repo, eu, "Maria", "Maria", "senha-boa-123", "(41) 98895-2195", True, False, False) == "Usuario criado."
+    m = repo.obter_usuario("maria")
+    assert (m["acesso_monitor"], m["admin"], m["telefone"], m["avisar"]) == (False, False, "5541988952195", True)
+    assert autenticar(repo, "maria", "senha-boa-123", LimiteTentativas())
+    # editar sem senha mantem a senha; liga o monitor
+    assert s.salvar_usuario(repo, eu, "maria", "Maria S", "", "", True, True, False) == "Usuario atualizado."
+    assert repo.obter_usuario("maria")["acesso_monitor"] and autenticar(repo, "maria", "senha-boa-123", LimiteTentativas())
+    # trocar senha
+    s.salvar_usuario(repo, eu, "maria", "Maria S", "nova-senha-123", "", True, True, False)
+    assert autenticar(repo, "maria", "nova-senha-123", LimiteTentativas()) and not autenticar(repo, "maria", "senha-boa-123", LimiteTentativas())
+    # desativar
+    s.salvar_usuario(repo, eu, "maria", "Maria S", "", "", True, True, False, ativo=False)
+    assert not autenticar(repo, "maria", "nova-senha-123", LimiteTentativas())
+    for args in [("junior", "J", "", "", True, True, False), ("junior", "J", "", "", True, True, True, False)]:
+        with pytest.raises(s.ErroAcao, match="proprio acesso"):
+            s.salvar_usuario(repo, eu, *args)
+
+
+def test_admin_valida_login_senha_telefone_e_novo_sem_senha():
+    import pytest
+    from atendimento import painel_servico as s
+
+    repo, eu = _repo_com_admin(), {"usuario": "junior"}
+    for args in [("A B", "N", "senha-boa-123", None), ("ab", "N", "senha-boa-123", None), ("novo", "", "senha-boa-123", None),
+                 ("novo", "N", "", None), ("novo", "N", "curta", None), ("novo", "N", "senha-boa-123", "123")]:
+        with pytest.raises(s.ErroAcao):
+            s.salvar_usuario(repo, eu, args[0], args[1], args[2], args[3], True, False, False)
+    assert repo.obter_usuario("novo") is None
+
+
+def test_acessos_padrao_sem_coluna_e_regras():
+    from atendimento.auth import e_admin, pode_atendimento, pode_monitor
+
+    assert pode_atendimento({"usuario": "x"}) and not pode_atendimento({"acesso_atendimento": False})
+    assert not pode_monitor({"usuario": "x"}) and pode_monitor({"usuario": "x", "acesso_monitor": True})
+    assert pode_monitor({"usuario": "x"}, frozenset({"x"})) and not e_admin({"usuario": "x"}) and e_admin({"admin": True})

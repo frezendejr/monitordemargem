@@ -7,6 +7,7 @@ from __future__ import annotations
 import re
 
 from atendimento import checagens
+from atendimento.auth import SenhaFraca, e_admin, hash_senha, normalizar_telefone, normalizar_usuario
 from atendimento.modelos import CATEGORIA_NUNCA_AUTO, CATEGORIAS, LIMITE_CARACTERES
 from atendimento.repositorio import agora_iso
 
@@ -143,3 +144,55 @@ def ensinar(repo, usuario: dict | None, familia: str, categoria: str, pergunta: 
     if any(f in (checagens.FORA_DA_PLATAFORMA, checagens.PRECO, checagens.LINK) for f in checagens.checar(resposta, canal)):
         raise ErroAcao("A resposta leva o cliente para fora da plataforma ou cita preco/link; reescreva")
     repo.inserir_exemplo(categoria, familia, pergunta, resposta, "editado")
+
+
+# ---------------------------------------------------------------- usuarios (so administradores)
+
+def _admin_atual(repo, usuario: dict | None) -> dict:
+    """Confere no banco (a sessao pode estar velha): precisa estar ativo e ser administrador."""
+    usuario = exigir_login(usuario)
+    atual = repo.obter_usuario(usuario["usuario"])
+    if not atual or not atual.get("ativo", True) or not e_admin(atual):
+        raise AcessoNegado("Somente administradores")
+    return atual
+
+
+def listar_usuarios(repo, usuario: dict | None) -> list[dict]:
+    _admin_atual(repo, usuario)
+    return [{k: v for k, v in u.items() if k != "senha_hash"} for u in sorted(repo.listar_usuarios(so_ativos=False), key=lambda u: u["usuario"])]
+
+
+_LOGIN_VALIDO = re.compile(r"^[a-z0-9._-]{3,30}$")
+
+
+def salvar_usuario(repo, usuario: dict | None, login: str, nome: str, senha: str | None, telefone: str | None,
+                   atendimento: bool, monitor: bool, admin: bool, ativo: bool = True) -> str:
+    """Cria (senha obrigatoria) ou edita (senha em branco = mantem). Devolve o que foi feito, em texto."""
+    eu = _admin_atual(repo, usuario)
+    login = normalizar_usuario(login)
+    if not _LOGIN_VALIDO.match(login):
+        raise ErroAcao("Login: 3 a 30 letras minusculas, numeros, ponto, hifen ou sublinhado (sem espacos)")
+    if not (nome or "").strip():
+        raise ErroAcao("Informe o nome")
+    tel = None
+    if (telefone or "").strip():
+        tel = normalizar_telefone(telefone)
+        if tel is None:
+            raise ErroAcao("Telefone invalido (use DDD + numero, ex.: (11) 91234-5678)")
+    existente = repo.obter_usuario(login)
+    if login == eu["usuario"] and (not admin or not ativo or not atendimento):
+        raise ErroAcao("Voce nao pode tirar o proprio acesso de administrador nem se desativar")
+    if existente is None and not senha:
+        raise ErroAcao("Defina uma senha para o novo usuario")
+    campos = dict(acesso_atendimento=atendimento, acesso_monitor=monitor, admin=admin)
+    try:
+        if existente is None or senha:
+            repo.salvar_usuario(login, nome.strip(), hash_senha(senha) if senha else existente["senha_hash"], tel,
+                                tel is not None, **campos)
+            if not ativo:
+                repo.atualizar_usuario(login, ativo=False)
+            return "Usuario criado." if existente is None else "Usuario atualizado e senha trocada."
+        repo.atualizar_usuario(login, nome=nome.strip(), telefone=tel, avisar=tel is not None, ativo=ativo, **campos)
+        return "Usuario atualizado."
+    except SenhaFraca as exc:
+        raise ErroAcao(str(exc)) from exc

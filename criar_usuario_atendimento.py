@@ -4,6 +4,8 @@
     python criar_usuario_atendimento.py maria "Maria Silva"             # trocar a senha dela
     python criar_usuario_atendimento.py maria --desativar               # bloqueia o acesso
     python criar_usuario_atendimento.py --listar
+    python criar_usuario_atendimento.py junior "Junior" --admin --monitor   # primeiro administrador
+(depois do primeiro administrador, o resto se cadastra na aba Usuarios do painel)
 
 A senha e pedida no terminal (nao aparece na tela) e guardada so como hash. Precisa do .env com
 SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY. O telefone e o WhatsApp que recebe o aviso de
@@ -23,7 +25,7 @@ from atendimento.auth import SENHA_MINIMA, SenhaFraca, hash_senha, normalizar_te
 from atendimento.repositorio import RepoSupabase
 
 
-def criar_usuario(repo, usuario: str, nome: str, senha: str, telefone: str | None, avisar: bool = True) -> dict:
+def criar_usuario(repo, usuario: str, nome: str, senha: str, telefone: str | None, avisar: bool = True, **acessos) -> dict:
     usuario = normalizar_usuario(usuario)
     if not usuario:
         raise ValueError("Informe o nome de usuario")
@@ -34,7 +36,7 @@ def criar_usuario(repo, usuario: str, nome: str, senha: str, telefone: str | Non
         tel = normalizar_telefone(telefone)
         if tel is None:
             raise ValueError("Telefone invalido (use DDD + numero, ex.: (11) 91234-5678)")
-    repo.salvar_usuario(usuario, nome.strip(), hash_senha(senha), tel, avisar and tel is not None)
+    repo.salvar_usuario(usuario, nome.strip(), hash_senha(senha), tel, avisar and tel is not None, **acessos)
     return {"usuario": usuario, "nome": nome.strip(), "telefone": tel}
 
 
@@ -45,6 +47,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--telefone")
     ap.add_argument("--sem-aviso", action="store_true", help="nao enviar aviso de WhatsApp para esta pessoa")
     ap.add_argument("--senha-visivel", action="store_true", help="digitar a senha com ela aparecendo na tela (limpa depois)")
+    ap.add_argument("--admin", action="store_true", default=None, help="pode gerenciar usuarios na aba Usuarios do painel")
+    ap.add_argument("--monitor", action="store_true", default=None, help="pode entrar no monitor de margem")
     ap.add_argument("--desativar", action="store_true")
     ap.add_argument("--listar", action="store_true")
     args = ap.parse_args(argv)
@@ -79,7 +83,8 @@ def main(argv: list[str] | None = None) -> int:
             print("As senhas nao conferem.")
             return 1
     try:
-        r = criar_usuario(repo, args.usuario, args.nome, senha, args.telefone, avisar=not args.sem_aviso)
+        r = criar_usuario(repo, args.usuario, args.nome, senha, args.telefone, avisar=not args.sem_aviso,
+                          admin=args.admin, acesso_monitor=args.monitor)
     except (ValueError, SenhaFraca) as exc:
         print(f"Nao foi possivel criar: {exc}")
         return 1

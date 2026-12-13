@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import streamlit as st
 
 from atendimento import painel_servico as servico
-from atendimento.auth import LoginBloqueado, autenticar
+from atendimento.auth import LoginBloqueado, autenticar, e_admin, pode_atendimento
 from atendimento.config import Config
 from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES
 
@@ -61,6 +61,9 @@ def _tela_login(repo) -> None:
         return
     if not logado:
         st.error("Usuário ou senha incorretos.")
+        return
+    if not pode_atendimento(logado):
+        st.error("Este usuário não tem acesso ao atendimento.")
         return
     st.session_state[CHAVE_USUARIO] = logado
     st.rerun()
@@ -184,6 +187,43 @@ def _ensinar(repo, usuario: dict) -> None:
             st.rerun()
 
 
+def _usuarios(repo, usuario: dict) -> None:
+    st.caption("Quem entra no atendimento, no monitor de margem e quem administra usuários. "
+               "Deixe a senha em branco para mantê-la.")
+    aviso = st.session_state.pop("aviso_usuarios", None)
+    if aviso:
+        st.success(aviso)
+    lista = servico.listar_usuarios(repo, usuario)
+    for u in lista:
+        marcas = [r for r, ok in (("atendimento", u.get("acesso_atendimento", True)), ("monitor", u.get("acesso_monitor")),
+                                  ("admin", u.get("admin"))) if ok]
+        st.write(f"**{u.get('nome') or u['usuario']}** · `{u['usuario']}` · "
+                 + (", ".join(marcas) or "sem acesso") + ("" if u.get("ativo", True) else " · **desativado**"))
+    st.divider()
+    alvo = st.selectbox("Cadastrar ou editar", ["(novo usuário)"] + [u["usuario"] for u in lista])
+    atual = next((u for u in lista if u["usuario"] == alvo), None)
+    with st.form(f"form_usuario_{alvo}"):
+        login = atual["usuario"] if atual else st.text_input("Login (ex.: maria)")
+        if atual:
+            st.text_input("Login", value=login, disabled=True)
+        nome = st.text_input("Nome", value=(atual or {}).get("nome") or "")
+        telefone = st.text_input("WhatsApp para os avisos (DDD + número)", value=(atual or {}).get("telefone") or "")
+        senha = st.text_input("Senha" + (" (nova, opcional)" if atual else " (mínimo 8 caracteres)"), type="password")
+        c_atend = st.checkbox("Acessa o atendimento", value=(atual or {}).get("acesso_atendimento", True))
+        c_monitor = st.checkbox("Acessa o monitor de margem", value=bool((atual or {}).get("acesso_monitor")))
+        c_admin = st.checkbox("Administra usuários", value=bool((atual or {}).get("admin")))
+        c_ativo = st.checkbox("Ativo", value=(atual or {}).get("ativo", True))
+        enviado = st.form_submit_button("Salvar", type="primary", use_container_width=True)
+    if enviado:
+        try:
+            st.session_state["aviso_usuarios"] = servico.salvar_usuario(
+                repo, usuario, login, nome, senha, telefone, c_atend, c_monitor, c_admin, c_ativo)
+        except servico.ErroAcao as exc:
+            st.error(str(exc))
+        else:
+            st.rerun()
+
+
 def _historico(repo, usuario: dict) -> None:
     itens = servico.historico(repo, usuario, limite=50)
     if not itens:
@@ -216,11 +256,14 @@ def renderizar(repo, config: Config | None = None) -> None:
     if topo[1].button("Sair"):
         st.session_state.pop(CHAVE_USUARIO, None)
         st.rerun()
-    tela = st.radio("Tela", ["Fila", "Ensinar", "Treino", "Histórico"], horizontal=True, label_visibility="collapsed")
+    telas = ["Fila", "Ensinar", "Treino", "Histórico"] + (["Usuários"] if e_admin(usuario) else [])
+    tela = st.radio("Tela", telas, horizontal=True, label_visibility="collapsed")
     if tela == "Fila":
         _fila(repo, usuario)
     elif tela == "Ensinar":
         _ensinar(repo, usuario)
+    elif tela == "Usuários":
+        _usuarios(repo, usuario)
     elif tela == "Treino":
         _treino(repo, usuario, config)
     else:

@@ -113,3 +113,15 @@ def normalizar_telefone(telefone: str | None) -> str | None:
     if len(digitos) in (10, 11):
         digitos = "55" + digitos
     return digitos if len(digitos) in (12, 13) and digitos.startswith("55") else None
+
+
+def pode_atendimento(usuario: dict) -> bool:
+    return usuario.get("acesso_atendimento") is not False  # sem a coluna (antes da migracao) = pode
+
+
+def pode_monitor(usuario: dict, permitidos_nos_secrets: frozenset[str] = frozenset()) -> bool:
+    return bool(usuario.get("acesso_monitor")) or normalizar_usuario(usuario.get("usuario")) in permitidos_nos_secrets
+
+
+def e_admin(usuario: dict | None) -> bool:
+    return bool(usuario and usuario.get("admin"))
