@@ -495,3 +495,12 @@ def test_para_iso_utc_aceita_iso_sem_fuso_epoch_e_lixo():
     assert para_iso_utc(1767268800) == "2026-01-01T12:00:00+00:00" and para_iso_utc(1767268800000) == "2026-01-01T12:00:00+00:00"
     assert para_iso_utc("") == para_iso_utc("abc") == para_iso_utc(None) == ""
     assert horas_desde("") is None and vencida("", 24) is False
+
+
+def test_para_iso_utc_aceita_fracao_de_segundo_de_9_digitos_do_ml_e_fracoes_curtas():
+    from atendimento.prazo import para_iso_utc
+
+    assert para_iso_utc("2026-07-16T18:34:26.500653575-04:00") == "2026-07-16T22:34:26.500653+00:00"
+    assert para_iso_utc("2026-07-21T22:30:54.80678102-04:00") == "2026-07-22T02:30:54.806781+00:00"
+    assert para_iso_utc("2026-12-12T15:30:11.5Z") == "2026-12-12T15:30:11.500000+00:00"
+    assert para_iso_utc("2026-12-12T15:30:11.000-04:00") == "2026-12-12T19:30:11+00:00"

@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 
 FUSO_BRASILIA = timezone(timedelta(hours=-3))
+
+
+def _normalizar_iso(texto: str) -> str:
+    """'Z' vira +00:00 e a fracao de segundo fica com 6 digitos (o ML manda 9, e o Python 3.10 nao aceita)."""
+    texto = texto.strip().replace("Z", "+00:00")
+    return re.sub(r"(\.\d{6})\d+", r"\1", re.sub(r"\.(\d{1,5})(?=[+-]|$)", lambda m: "." + m.group(1).ljust(6, "0"), texto))
 
 
 def para_iso_utc(valor) -> str:
@@ -17,7 +24,7 @@ def para_iso_utc(valor) -> str:
             seg = float(valor) / (1000 if valor > 1e11 else 1)
             dt = datetime.fromtimestamp(seg, timezone.utc)
         else:
-            dt = datetime.fromisoformat(str(valor).strip().replace("Z", "+00:00"))
+            dt = datetime.fromisoformat(_normalizar_iso(str(valor)))
             if dt.tzinfo is None:
                 dt = dt.replace(tzinfo=FUSO_BRASILIA)
     except (ValueError, OSError, OverflowError):
@@ -30,7 +37,7 @@ def horas_desde(recebida_em: str | None, agora: datetime | None = None) -> float
     if not recebida_em:
         return None
     try:
-        dt = datetime.fromisoformat(str(recebida_em).replace("Z", "+00:00"))
+        dt = datetime.fromisoformat(_normalizar_iso(str(recebida_em)))
     except ValueError:
         return None
     if dt.tzinfo is None:
