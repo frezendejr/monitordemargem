@@ -10,6 +10,9 @@ from atendimento.promocao import avaliar_promocoes
 from atendimento.repositorio import RepoMemoria
 
 
+CATEGORIAS_MENOS_SEM_CONTEUDO = [c for c in __import__('atendimento.modelos', fromlist=['x']).CATEGORIAS if c != 'sem_conteudo']
+
+
 def cfg(**env):
     return Config.do_ambiente({"MIN_REVISOES": "20", **env})
 
@@ -268,7 +271,7 @@ def test_categoria_corrigida_pelo_humano_nao_conta_como_aprovada():
     # o Claude sugeriu numeracao, a pessoa trocou a categoria: 20 revisoes, todas editadas
     enviadas_pelo_painel(repo, 0, 20, categoria="pre_venda_outros", sugerida="pre_venda_numeracao")
     assert avaliar_promocoes(repo, cfg()) == []
-    assert set(repo.obter_modos().values()) == {"revisar"}
+    assert {c: m for c, m in repo.obter_modos().items() if c != "sem_conteudo"} == {c: "revisar" for c in CATEGORIAS_MENOS_SEM_CONTEUDO}
 
 
 def test_outro_nunca_e_promovida_mesmo_com_historico_perfeito():
@@ -420,3 +423,72 @@ def test_pergunta_publica_respondida_no_proprio_ml_sai_da_fila_mas_so_se_a_colet
     repo2 = RepoMemoria()
     rodar(repo2, CanaisFalso([entrada(1)]), CerebroFalso())
     assert rodar(repo2, CanaisFalso([]), CerebroFalso()).removidas == 0
+
+
+# ================================================================= mensagem sem pergunta (botao de chat, saudacao)
+
+BOTAO = "Conversar com Vendedor\n" * 3
+
+
+def test_sem_pergunta_so_reconhece_frases_conhecidas():
+    from atendimento.sem_conteudo import sem_pergunta
+
+    for texto in (BOTAO, "Conversar com Vendedor", "Oi!", "  olá, bom dia 😊 ", "Boa tarde. Conversar com o vendedor"):
+        assert sem_pergunta(texto), texto
+    for texto in ("", "👍", "Tem 36?", "Oi, tem 36?", "Conversar com vendedor sobre o pedido 123", "Obrigada!", "Quero trocar"):
+        assert not sem_pergunta(texto), texto
+
+
+def test_botao_de_chat_da_shopee_e_respondido_sozinho_sem_chamar_o_claude_e_sem_configurar_nada():
+    repo, cerebro = RepoMemoria(), CerebroFalso()
+    canais = CanaisFalso([entrada(1, texto=BOTAO)])
+    resumo = rodar(repo, canais, cerebro)
+    assert cerebro.chamadas == [] and resumo.enviadas_auto == 1 and resumo.para_revisar == 0
+    canal, ref, texto = canais.enviadas[0]
+    assert (canal, ref) == ("shopee", "R1") and "dúvida" in texto
+    m = repo.listar_mensagens(["enviada_auto"])[0]
+    assert m["categoria"] == "sem_conteudo" and m["resposta_final"] == texto
+
+
+def test_ml_mensagem_tambem_e_a_pergunta_publica_do_ml_nunca():
+    repo = RepoMemoria()
+    canais = CanaisFalso([entrada(1, canal="ml_mensagem", conta="ml_1", texto="Oi"),
+                          entrada(2, canal="ml_pergunta", conta="ml_1", texto="Oi")])
+    rodar(repo, canais, CerebroFalso(ok(conf=0.5)))
+    assert [c for c, *_ in canais.enviadas] == ["ml_mensagem"]
+
+
+def test_oi_no_meio_de_uma_conversa_com_assunto_vai_para_o_claude_e_a_pessoa():
+    repo, cerebro = RepoMemoria(), CerebroFalso(ok("outro", conf=0.4))
+    e = entrada(1, texto="Oi")
+    e.contexto["historico"] = [{"de": "cliente", "texto": "O solado descolou"}, {"de": "loja", "texto": "Mande fotos"}]
+    resumo = rodar(repo, CanaisFalso([e]), cerebro)
+    assert len(cerebro.chamadas) == 1 and resumo.enviadas_auto == 0 and resumo.para_revisar == 1
+
+
+def test_nao_repete_a_resposta_padrao_se_a_loja_acabou_de_mandar_o_mesmo_texto():
+    from atendimento.sem_conteudo import RESPOSTA
+
+    repo, cerebro = RepoMemoria(), CerebroFalso(ok("outro", conf=0.4))
+    e = entrada(1, texto=BOTAO)
+    e.contexto["historico"] = [{"de": "cliente", "texto": BOTAO}, {"de": "loja", "texto": RESPOSTA}]
+    resumo = rodar(repo, CanaisFalso([e]), cerebro)
+    assert len(cerebro.chamadas) == 1 and resumo.enviadas_auto == 0
+
+
+def test_equipe_pode_voltar_a_categoria_para_revisar_e_o_robo_obedece():
+    repo, cerebro = RepoMemoria(), CerebroFalso()
+    assert repo.obter_modos()["sem_conteudo"] == "auto"
+    repo.definir_modo("sem_conteudo", "revisar")
+    resumo = rodar(repo, CanaisFalso([entrada(1, texto=BOTAO)]), cerebro)
+    assert resumo.enviadas_auto == 0 and resumo.para_revisar == 1 and cerebro.chamadas == []
+
+
+def test_resposta_padrao_passa_nas_checagens_de_codigo_e_cabe_nos_limites():
+    from atendimento import checagens
+    from atendimento.modelos import CATEGORIAS_DO_MODELO, LIMITE_CARACTERES
+    from atendimento.sem_conteudo import CANAIS_COM_RESPOSTA_PADRAO, RESPOSTA
+
+    for canal in CANAIS_COM_RESPOSTA_PADRAO:
+        assert checagens.checar(RESPOSTA, canal) == [] and len(RESPOSTA) <= LIMITE_CARACTERES[canal]
+    assert "sem_conteudo" not in CATEGORIAS_DO_MODELO

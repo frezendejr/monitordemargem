@@ -20,7 +20,7 @@ from pathlib import Path
 from atendimento import checagens
 from atendimento.config import Config
 from atendimento.historico import mais_parecidos
-from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES, PRIORIDADE_ORIGEM, familia_canal
+from atendimento.modelos import CATEGORIAS, CATEGORIAS_DO_MODELO, LIMITE_CARACTERES, PRIORIDADE_ORIGEM, familia_canal
 
 logger = logging.getLogger(__name__)
 
@@ -32,7 +32,7 @@ CONFIANCA_MAXIMA_FORA_DO_LIMITE = 0.3
 SCHEMA_SAIDA = {
     "type": "object",
     "properties": {
-        "categoria": {"type": "string", "enum": list(CATEGORIAS)},
+        "categoria": {"type": "string", "enum": list(CATEGORIAS_DO_MODELO)},
         "resposta": {"type": "string"},
         "confianca": {"type": "number"},
         "nota_interna": {"type": "string"},

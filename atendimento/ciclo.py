@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
+from atendimento import sem_conteudo
 from atendimento.canais.base import ErroEnvio
 from atendimento.cerebro import ErroCerebro
 from atendimento.config import Config
@@ -90,7 +91,8 @@ def enviar_aprovadas(repo, canais, config: Config, resumo: Resumo) -> None:
 
 
 def _processar_entrada(entrada, repo, canais, cerebro, config: Config, modos: dict, resumo: Resumo) -> None:
-    analise = cerebro.analisar(entrada.canal, entrada.contexto, entrada.texto_cliente)
+    analise = sem_conteudo.analisar(entrada.canal, entrada.contexto, entrada.texto_cliente) or cerebro.analisar(
+        entrada.canal, entrada.contexto, entrada.texto_cliente)
     decisao = decidir(analise, modos.get(analise.categoria, "revisar"), config)
     registro = entrada.como_registro()
     registro["contexto"] = {**entrada.contexto, "agente": {"motivos": list(decisao.motivos), "checagens": list(analise.falhas)}}

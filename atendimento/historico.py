@@ -21,7 +21,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from atendimento import checagens
-from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES, familia_canal
+from atendimento.modelos import CATEGORIAS, CATEGORIAS_DO_MODELO, LIMITE_CARACTERES, familia_canal
 
 logger = logging.getLogger(__name__)
 
@@ -162,7 +162,7 @@ SCHEMA_CURADORIA = {
             "id": {"type": "integer"},
             "aproveitar": {"type": "boolean"},
             "motivo_descarte": {"type": "string"},
-            "categoria": {"type": "string", "enum": list(CATEGORIAS)},
+            "categoria": {"type": "string", "enum": list(CATEGORIAS_DO_MODELO)},
             "pergunta": {"type": "string"},
             "resposta": {"type": "string"},
         },

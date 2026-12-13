@@ -71,7 +71,7 @@ def test_exemplos_limitados_a_4_por_categoria():
 
 def test_modos_comecam_em_revisar_e_outro_nunca_vira_auto():
     r = RepoMemoria()
-    assert set(r.obter_modos().values()) == {"revisar"}
+    assert {m for c, m in r.obter_modos().items() if c != "sem_conteudo"} == {"revisar"}  # so sem_conteudo nasce auto
     r.definir_modo("agradecimento", "auto")
     assert r.obter_modos()["agradecimento"] == "auto"
     with pytest.raises(ValueError):

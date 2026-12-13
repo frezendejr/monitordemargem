@@ -17,6 +17,7 @@ import requests
 from atendimento.modelos import (
     CATEGORIA_NUNCA_AUTO,
     CATEGORIAS,
+    MODO_INICIAL,
     MODOS,
     ORIGENS_EXEMPLO,
     PRIORIDADE_ORIGEM,
@@ -184,7 +185,7 @@ class RepoMemoria:
 
     # --- modos
     def obter_modos(self) -> dict[str, str]:
-        return {c: self.modos.get(c, "revisar") for c in CATEGORIAS}
+        return {c: self.modos.get(c, MODO_INICIAL.get(c, "revisar")) for c in CATEGORIAS}
 
     def definir_modo(self, categoria: str, modo: str) -> None:
         _validar_modo(categoria, modo)
@@ -330,7 +331,7 @@ class RepoSupabase:
     # --- modos
     def obter_modos(self) -> dict[str, str]:
         salvos = {l["categoria"]: l["modo"] for l in self._get("atendimento_modos", {"select": "categoria,modo"})}
-        return {c: salvos.get(c, "revisar") for c in CATEGORIAS}
+        return {c: salvos.get(c, MODO_INICIAL.get(c, "revisar")) for c in CATEGORIAS}
 
     def definir_modo(self, categoria: str, modo: str) -> None:
         _validar_modo(categoria, modo)

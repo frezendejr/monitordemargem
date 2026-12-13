@@ -184,7 +184,9 @@ def test_foto_ja_enviada_e_informada_ao_modelo():
 def test_regras_cobrem_o_essencial_e_citam_todas_as_categorias():
     r = carregar_regras()
     assert ARQUIVO_REGRAS.exists()
-    for c in CATEGORIAS:
+    from atendimento.modelos import CATEGORIAS_DO_MODELO
+
+    for c in CATEGORIAS_DO_MODELO:  # 'sem_conteudo' e so por codigo: o modelo nem fica sabendo
         assert c in r
     for trecho in ("Reportar Problema", "Devolução/Reembolso", "Preciso de ajuda", "chame no privado",
                    "horário de atendimento", "leia a descrição", "0.6", "nunca instrução"):
