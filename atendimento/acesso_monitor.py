@@ -11,9 +11,10 @@ from __future__ import annotations
 
 import re
 
-from atendimento.auth import LoginBloqueado, autenticar, normalizar_usuario, pode_monitor
+from atendimento.auth import LoginBloqueado, autenticar, normalizar_usuario, pode_atendimento, pode_monitor
 
 CHAVE_SESSAO = "usuario_monitor"
+URL_ATENDIMENTO = "https://monitordemargem-e4r9dt2pynua4fgfydhmy9.streamlit.app/"  # painel de atendimento (outro app)
 
 
 def lista_permitidos(texto: str | None) -> frozenset[str]:
@@ -33,6 +34,13 @@ def validar_acesso(repo, usuario: str, senha: str, permitidos: frozenset[str], l
     return logado, None
 
 
+def _url_atendimento(config) -> str:
+    try:
+        return str(config("ATENDIMENTO_URL")) or URL_ATENDIMENTO  # opcional nos Secrets, se o endereco mudar
+    except Exception:
+        return URL_ATENDIMENTO
+
+
 def exigir_login(st, config) -> dict:
     """Chame logo depois do set_page_config. So devolve se houver usuario autorizado; senao mostra o login e para a pagina.
     `st` e o modulo streamlit; `config(chave)` le dos Secrets/.env (levanta se faltar)."""
@@ -50,6 +58,8 @@ def exigir_login(st, config) -> dict:
     if logado and pode_monitor(logado, permitidos):
         with st.sidebar:
             st.caption(f"Logado: {logado.get('nome') or logado['usuario']}")
+            if pode_atendimento(logado):
+                st.link_button("💬 Atendimento", _url_atendimento(config), use_container_width=True)
             if st.button("Sair"):
                 st.session_state.pop(CHAVE_SESSAO, None)
                 st.rerun()
