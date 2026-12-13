@@ -86,7 +86,7 @@ def _fila(repo, usuario: dict) -> None:
     st.caption(f"{len(itens)} na fila · mostrando {pos + 1} de {len(itens)}")
     st.markdown(f"**{NOME_CANAL.get(m['canal'], m['canal'])}** · {m['conta']} · {_ha(m.get('criado_em'))}")
     if m["status"] == "erro":
-        st.error(f"Falha no envio: {m.get('erro') or 'erro desconhecido'}. Revise e aprove de novo para reenviar.")
+        st.error(servico.explicar_erro_envio(m.get("erro"))[0])
     if ctx.get("produto"):
         st.caption(f"Produto: {ctx['produto']}")
     historico = ctx.get("historico") or []

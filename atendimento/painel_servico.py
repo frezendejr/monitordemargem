@@ -196,3 +196,21 @@ def salvar_usuario(repo, usuario: dict | None, login: str, nome: str, senha: str
         return "Usuario atualizado."
     except SenhaFraca as exc:
         raise ErroAcao(str(exc)) from exc
+
+
+_BLOQUEIOS_ML = {
+    "blocked_by_claim": "O Mercado Livre bloqueou o chat porque há uma reclamação ou mediação aberta nesta compra.",
+    "blocked_by_buyer": "O comprador bloqueou as mensagens desta compra.",
+    "blocked_by_refund": "O Mercado Livre bloqueou o chat porque a compra foi reembolsada.",
+}
+
+
+def explicar_erro_envio(erro: str | None) -> tuple[str, bool]:
+    """(texto para a equipe, True se reenviar nao adianta e o certo e descartar)."""
+    erro = erro or ""
+    for codigo, texto in _BLOQUEIOS_ML.items():
+        if codigo in erro:
+            return texto + " Resolva pela reclamação no próprio Mercado Livre e use Descartar aqui.", True
+    if "blocked_" in erro:
+        return "O Mercado Livre bloqueou o chat desta compra (reclamação, reembolso ou bloqueio do comprador). Resolva no próprio Mercado Livre e use Descartar aqui.", True
+    return f"Falha no envio: {erro or 'erro desconhecido'}. Revise e aprove de novo para reenviar.", False

@@ -459,3 +459,13 @@ def test_acessos_padrao_sem_coluna_e_regras():
     assert pode_atendimento({"usuario": "x"}) and not pode_atendimento({"acesso_atendimento": False})
     assert not pode_monitor({"usuario": "x"}) and pode_monitor({"usuario": "x", "acesso_monitor": True})
     assert pode_monitor({"usuario": "x"}, frozenset({"x"})) and not e_admin({"usuario": "x"}) and e_admin({"admin": True})
+
+
+def test_erro_de_bloqueio_do_ml_e_explicado_e_manda_descartar():
+    from atendimento.painel_servico import explicar_erro_envio
+
+    texto, descartar = explicar_erro_envio('MLApiError: POST /messages/packs/1/sellers/2 falhou: 403 {"code":"forbidden","message":"blocked_by_claim"}')
+    assert descartar and "reclamação" in texto and "Descartar" in texto and "403" not in texto
+    assert explicar_erro_envio("403 blocked_by_algo_novo")[1] is True
+    texto, descartar = explicar_erro_envio("timeout")
+    assert not descartar and "reenviar" in texto
