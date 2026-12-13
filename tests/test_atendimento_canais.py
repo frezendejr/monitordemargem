@@ -469,3 +469,29 @@ def test_ml_pergunta_traz_item_id_e_descricao_do_anuncio_e_falha_na_descricao_na
     cli = Quebra(perguntas=[{"id": 1, "text": "é couro?", "item_id": "MLB1", "from": {"id": 10}}], itens={"MLB1": ITEM_COMPLETO})
     (e,) = ColetorML(cli, "c").coletar_perguntas()
     assert e.contexto["item_id"] == "MLB1" and "descricao" not in e.contexto and e.contexto["produto"]
+
+
+def test_ml_pergunta_traz_foto_link_e_hora_de_recebimento_em_utc():
+    item = {**ITEM_COMPLETO, "permalink": "https://produto.mercadolivre.com.br/MLB-1",
+            "pictures": [{"secure_url": "https://http2.mlstatic.com/D_1.jpg"}]}
+    cli = MLFalso(perguntas=[{"id": 1, "text": "é couro?", "item_id": "MLB1", "from": {"id": 10},
+                              "date_created": "2026-12-12T15:30:11.000-04:00"}], itens={"MLB1": item})
+    (e,) = ColetorML(cli, "c").coletar_perguntas()
+    assert e.contexto["foto"] == "https://http2.mlstatic.com/D_1.jpg" and e.contexto["link"].startswith("https://produto")
+    assert e.contexto["recebida_em"] == "2026-12-12T19:30:11+00:00"
+
+
+def test_foto_usa_miniatura_quando_nao_ha_pictures_e_troca_http_por_https():
+    from atendimento.canais.mercadolivre import foto_e_link
+
+    assert foto_e_link({"thumbnail": "http://x/y.jpg"}) == {"foto": "https://x/y.jpg"}
+    assert foto_e_link({}) == {}
+
+
+def test_para_iso_utc_aceita_iso_sem_fuso_epoch_e_lixo():
+    from atendimento.prazo import horas_desde, para_iso_utc, vencida
+
+    assert para_iso_utc("2026-01-01T10:00:00") == "2026-01-01T13:00:00+00:00"  # sem fuso = Brasilia
+    assert para_iso_utc(1767268800) == "2026-01-01T12:00:00+00:00" and para_iso_utc(1767268800000) == "2026-01-01T12:00:00+00:00"
+    assert para_iso_utc("") == para_iso_utc("abc") == para_iso_utc(None) == ""
+    assert horas_desde("") is None and vencida("", 24) is False

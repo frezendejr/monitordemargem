@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 
+from atendimento.prazo import para_iso_utc
 from atendimento.canais.base import Entrada, ErroEnvio
 
 logger = logging.getLogger(__name__)
@@ -13,6 +14,14 @@ MAX_HISTORICO = 10
 MAX_FICHA = 30
 MAX_VARIACOES = 40
 MAX_DESCRICAO = 1500
+
+
+def foto_e_link(item: dict) -> dict:
+    """{'foto': url https da primeira imagem, 'link': permalink} do anuncio (so o que existir)."""
+    fotos = item.get("pictures") or []
+    foto = str((fotos[0].get("secure_url") or fotos[0].get("url")) if fotos else item.get("secure_thumbnail") or item.get("thumbnail") or "")
+    link = str(item.get("permalink") or "")
+    return {**({"foto": foto.replace("http://", "https://", 1)} if foto else {}), **({"link": link} if link.startswith("http") else {})}
 
 
 def ficha_do_item(item: dict) -> list[str]:
@@ -103,7 +112,8 @@ def montar_entrada_mensagem(conta: str, resource: str, mensagens: list[dict], ve
         ultima_msg_id=str(ultima.get("id")),
         destinatario=destinatario,
         texto_cliente="\n".join(textos) if textos else "(o cliente enviou apenas um anexo, sem texto)",
-        contexto={"historico": historico, "cliente_enviou_foto": foto_cauda or foto_antes},
+        contexto={"historico": historico, "cliente_enviou_foto": foto_cauda or foto_antes,
+                  **({"recebida_em": r} if (r := para_iso_utc(_data(ultima))) else {})},
     )
 
 
@@ -113,6 +123,7 @@ class ColetorML:
         self.conta = conta
         self.agente_id = agente_id
         self._itens: dict[str, tuple[str, list[str], str]] = {}
+        self._visual: dict[str, dict] = {}
 
     def _item(self, item_id: str) -> tuple[str, list[str], str]:
         """(titulo, ficha, descricao) do anuncio. Em caso de erro devolve vazio e tenta de novo na proxima vez."""
@@ -130,6 +141,7 @@ class ColetorML:
                 logger.warning("[%s] Nao consegui a descricao de %s: %s", self.conta, item_id, exc)
                 descricao = ""
             self._itens[item_id] = (str(item.get("title") or ""), ficha_do_item(item), descricao)
+            self._visual[item_id] = foto_e_link(item)
         return self._itens[item_id]
 
     def coletar_perguntas(self) -> list[Entrada]:
@@ -149,6 +161,9 @@ class ColetorML:
                 contexto["ficha"] = ficha
             if descricao:
                 contexto["descricao"] = descricao
+            contexto.update(self._visual.get(item_id, {}))
+            if (recebida := para_iso_utc(q.get("date_created"))):
+                contexto["recebida_em"] = recebida
             entradas.append(Entrada(
                 canal="ml_pergunta",
                 conta=self.conta,

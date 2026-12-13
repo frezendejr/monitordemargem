@@ -366,3 +366,57 @@ def test_agente_sobrevive_a_um_ciclo_que_explode(monkeypatch):
     monkeypatch.setattr(agente, "load_dotenv", lambda: None)
     monkeypatch.setattr(agente, "montar", lambda config, notificador=None: (RepoMemoria(), Quebrado(), CerebroFalso(), None))
     agente.main(["--uma-vez"])  # nao levanta: o erro e registrado e o programa segue/encerra normalmente
+
+
+# ================================================================= prazo de resposta e limpeza da fila
+
+def _recebida(horas_atras):
+    from datetime import datetime, timedelta, timezone
+    return (datetime.now(timezone.utc) - timedelta(hours=horas_atras)).isoformat()
+
+
+def _com_data(n, horas_atras, canal="shopee", conta="shopee_1"):
+    e = entrada(n, canal, conta)
+    return Entrada(e.canal, e.conta, e.ref_externa, e.ultima_msg_id, e.destinatario, e.texto_cliente,
+                   {**e.contexto, "recebida_em": _recebida(horas_atras)})
+
+
+def test_mensagem_ja_vencida_nao_entra_na_fila_nem_gasta_chamada_ao_claude():
+    repo, cerebro = RepoMemoria(), CerebroFalso()
+    r = rodar(repo, CanaisFalso([_com_data(1, 30), _com_data(2, 2)]), cerebro)
+    assert r.novas == 1 and len(cerebro.chamadas) == 1 and len(repo.mensagens) == 1
+
+
+def test_pendente_que_vence_sai_da_fila_e_ganha_motivo():
+    repo = RepoMemoria()
+    rodar(repo, CanaisFalso([_com_data(1, 23)]), CerebroFalso())
+    (m,) = repo.mensagens.values()
+    assert m["status"] == "pendente"
+    # o relogio anda: a mesma mensagem agora esta com 25 h
+    repo.atualizar_mensagem(m["id"], contexto={**m["contexto"], "recebida_em": _recebida(25)})
+    r = rodar(repo, CanaisFalso([_com_data(1, 25)]), CerebroFalso())
+    m = repo.obter_mensagem(m["id"])
+    assert r.removidas == 1 and m["status"] == "descartada" and m["contexto"]["agente"]["descartado_por"] == "(prazo_vencido)"
+
+
+def test_sem_data_nunca_vence_e_aprovada_nao_e_mexida():
+    repo = RepoMemoria()
+    rodar(repo, CanaisFalso([entrada(1)]), CerebroFalso())
+    (m,) = repo.mensagens.values()
+    r = rodar(repo, CanaisFalso([entrada(1)]), CerebroFalso())
+    assert r.removidas == 0 and repo.obter_mensagem(m["id"])["status"] == "pendente"
+    repo.atualizar_mensagem(m["id"], status="aprovada", contexto={"recebida_em": _recebida(99)})
+    assert rodar(repo, CanaisFalso([entrada(1)]), CerebroFalso()).removidas == 0
+
+
+def test_pergunta_publica_respondida_no_proprio_ml_sai_da_fila_mas_so_se_a_coleta_da_conta_funcionou():
+    repo = RepoMemoria()
+    rodar(repo, CanaisFalso([entrada(1, "ml_pergunta", "meli_conta_1"), entrada(2, "ml_pergunta", "meli_conta_2")]), CerebroFalso())
+    # a pergunta 1 foi respondida no app do ML; a conta 2 falhou na coleta (nao da pra afirmar nada dela)
+    r = rodar(repo, CanaisFalso([], erros=["ML meli_conta_2: ConnectionError: x"]), CerebroFalso())
+    status = {m["ref_externa"]: m["status"] for m in repo.mensagens.values()}
+    assert r.removidas == 1 and status == {"R1": "descartada", "R2": "pendente"}
+    # chats (shopee/ml_mensagem) nao sao descartados por sumirem: ler a conversa no app tambem a tira da lista de nao lidas
+    repo2 = RepoMemoria()
+    rodar(repo2, CanaisFalso([entrada(1)]), CerebroFalso())
+    assert rodar(repo2, CanaisFalso([]), CerebroFalso()).removidas == 0

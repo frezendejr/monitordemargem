@@ -43,6 +43,8 @@ class Config:
     ml_contas: tuple[str, ...] = ("meli_conta_1", "meli_conta_2", "meli_conta_3", "meli_conta_4")
     shopee_lojas: tuple[str, ...] = ("shopee_1", "shopee_2")
     shopee_ambiente: str = "prod"
+    # Mensagem mais velha que isso sai da fila (ja passou do prazo de responder). Sem data, nunca vence.
+    prazo_resposta_horas: float = 24.0
 
     @classmethod
     def do_ambiente(cls, env: dict | None = None) -> "Config":
@@ -60,5 +62,6 @@ class Config:
             max_por_ciclo=max(1, int(_num(e.get("MAX_POR_CICLO"), 20))),
             ml_contas=_lista(e.get("ML_CONTAS"), cls.ml_contas),
             shopee_lojas=_lista(e.get("SHOPEE_LOJAS"), cls.shopee_lojas),
+            prazo_resposta_horas=max(1.0, _num(e.get("PRAZO_RESPOSTA_HORAS"), 24.0)),
             shopee_ambiente="test" if (e.get("SHOPEE_AMBIENTE") or "").strip().lower() == "test" else "prod",
         )

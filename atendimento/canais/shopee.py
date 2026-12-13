@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from atendimento.canais.base import Entrada
+from atendimento.prazo import para_iso_utc
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,8 @@ def montar_entrada(loja: str, conversa: dict, mensagens: list[dict]) -> Entrada 
         ultima_msg_id=str(mensagens[-1].get("message_id")),
         destinatario=comprador,
         texto_cliente=texto_cliente,
-        contexto={"historico": historico, "cliente_enviou_foto": foto_na_cauda or foto_no_historico},
+        contexto={"historico": historico, "cliente_enviou_foto": foto_na_cauda or foto_no_historico,
+                  **({"recebida_em": r} if (r := para_iso_utc(mensagens[-1].get("created_timestamp"))) else {})},
     )
 
 

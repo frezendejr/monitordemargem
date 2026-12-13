@@ -14,6 +14,7 @@ from atendimento.config import Config
 from atendimento.decisao import decidir
 from atendimento.modelos import CATEGORIA_NUNCA_AUTO, familia_canal
 from atendimento.notificacao import SemDestinatario
+from atendimento.prazo import vencida
 from atendimento.promocao import avaliar_promocoes
 from atendimento.repositorio import agora_iso
 
@@ -37,13 +38,14 @@ class Resumo:
     falhas_cerebro: int = 0
     adiadas: int = 0              # alem do limite do ciclo; ficam para o proximo
     avisadas: int = 0
+    removidas: int = 0            # saiu da fila (prazo vencido ou ja respondida no marketplace)
     erros_coleta: list[str] = field(default_factory=list)
 
     def linha(self) -> str:
         return (f"coletadas={self.coletadas} novas={self.novas} auto={self.enviadas_auto} "
                 f"revisar={self.para_revisar} aprovadas_enviadas={self.aprovadas_enviadas} "
                 f"erros_envio={self.erros_envio} falhas_claude={self.falhas_cerebro} adiadas={self.adiadas} "
-                f"avisadas={self.avisadas} promovidas={self.promovidas or '-'} erros_coleta={len(self.erros_coleta)}")
+                f"avisadas={self.avisadas} removidas={self.removidas} promovidas={self.promovidas or '-'} erros_coleta={len(self.erros_coleta)}")
 
 
 def _canal_ligado(config: Config, canal: str) -> bool:
@@ -151,6 +153,30 @@ def avisar_equipe(repo, notificador: Notificador | None, resumo: Resumo) -> None
     resumo.avisadas = len(pendentes)
 
 
+def limpar_fila(repo, config: Config, coleta) -> int:
+    """Tira da fila o que nao precisa mais de resposta da equipe. Devolve quantas saiu.
+    1) passou do prazo de resposta; 2) pergunta publica do ML que ja nao esta sem resposta (foi respondida
+    ou apagada no proprio ML). Para 2 so vale a conta cuja coleta funcionou neste ciclo."""
+    abertas = {(e.conta, e.ref_externa) for e in coleta.entradas if e.canal == "ml_pergunta"}
+    contas_com_erro = " ".join(coleta.erros)
+    removidas = 0
+    for m in repo.listar_mensagens(["pendente", "erro"], limite=1000):
+        recebida = (m.get("contexto") or {}).get("recebida_em")
+        motivo = None
+        if vencida(recebida, config.prazo_resposta_horas):
+            motivo = "prazo_vencido"
+        elif m["canal"] == "ml_pergunta" and f"ML {m['conta']}:" not in contas_com_erro \
+                and (m["conta"], m["ref_externa"]) not in abertas:
+            motivo = "resolvida_no_marketplace"
+        if motivo is None:
+            continue
+        contexto = dict(m.get("contexto") or {})
+        contexto["agente"] = {**(contexto.get("agente") or {}), "descartado_por": f"({motivo})"}
+        repo.atualizar_mensagem(m["id"], status="descartada", resolvido_em=agora_iso(), contexto=contexto)
+        removidas += 1
+    return removidas
+
+
 def executar_ciclo(config: Config, repo, canais, cerebro, notificador: Notificador | None = None) -> Resumo:
     resumo = Resumo()
     resumo.promovidas = avaliar_promocoes(repo, config)
@@ -159,11 +185,14 @@ def executar_ciclo(config: Config, repo, canais, cerebro, notificador: Notificad
     coleta = canais.coletar()
     resumo.erros_coleta = coleta.erros
     resumo.coletadas = len(coleta.entradas)
+    resumo.removidas = limpar_fila(repo, config, coleta)
     modos = repo.obter_modos()
     analisadas = 0
     for i, entrada in enumerate(coleta.entradas):
         if repo.mensagem_existe(entrada.canal, entrada.conta, entrada.ultima_msg_id):
             continue  # ja vista: nunca reprocessa (nem gasta chamada ao Claude)
+        if vencida(entrada.contexto.get("recebida_em"), config.prazo_resposta_horas):
+            continue  # passou do prazo de resposta: nao entra na fila nem gasta chamada ao Claude
         if analisadas >= config.max_por_ciclo:
             resumo.adiadas = sum(
                 1 for e in coleta.entradas[i:] if not repo.mensagem_existe(e.canal, e.conta, e.ultima_msg_id)

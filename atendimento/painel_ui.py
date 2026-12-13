@@ -11,6 +11,7 @@ from atendimento import painel_servico as servico
 from atendimento.auth import LoginBloqueado, autenticar, e_admin, pode_atendimento
 from atendimento.config import Config
 from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES
+from atendimento.prazo import horas_desde
 
 CHAVE_USUARIO = "usuario_painel"
 NOME_CANAL = {"shopee": "Shopee", "ml_pergunta": "ML · pergunta pública", "ml_mensagem": "ML · mensagem"}
@@ -24,6 +25,12 @@ textarea {font-size: 1.05rem !important;}
 
 def _rotulo_categoria(cat: str) -> str:
     return cat.replace("_", " ")
+
+
+def _duracao(horas: float) -> str:
+    if horas >= 1:
+        return f"{int(horas)} h {int((horas % 1) * 60):02d} min"
+    return f"{max(1, int(horas * 60))} min"
 
 
 def _ha(iso: str | None) -> str:
@@ -69,7 +76,7 @@ def _tela_login(repo) -> None:
     st.rerun()
 
 
-def _fila(repo, usuario: dict) -> None:
+def _fila(repo, usuario: dict, config: Config) -> None:
     aviso = st.session_state.pop("aviso_painel", None)
     if aviso:
         st.success(aviso)
@@ -84,11 +91,17 @@ def _fila(repo, usuario: dict) -> None:
     agente = ctx.get("agente") or {}
 
     st.caption(f"{len(itens)} na fila · mostrando {pos + 1} de {len(itens)}")
-    st.markdown(f"**{NOME_CANAL.get(m['canal'], m['canal'])}** · {m['conta']} · {_ha(m.get('criado_em'))}")
+    recebida = ctx.get("recebida_em") or m.get("criado_em")
+    st.markdown(f"**{NOME_CANAL.get(m['canal'], m['canal'])}** · {m['conta']} · recebida {_ha(recebida)}")
+    restam = config.prazo_resposta_horas - (horas_desde(ctx.get("recebida_em")) or 0) if ctx.get("recebida_em") else None
+    if restam is not None:
+        st.caption(f"Prazo de resposta: {'restam ' + _duracao(restam) if restam > 0 else 'vencido'}")
     if m["status"] == "erro":
         st.error(servico.explicar_erro_envio(m.get("erro"))[0])
+    if ctx.get("foto"):
+        st.image(ctx["foto"], width=180)
     if ctx.get("produto"):
-        st.caption(f"Produto: {ctx['produto']}")
+        st.caption(f"Produto: {ctx['produto']}" + (f" · [ver anúncio]({ctx['link']})" if ctx.get("link") else ""))
     historico = ctx.get("historico") or []
     if historico:
         with st.expander(f"Conversa anterior ({len(historico)})"):
@@ -273,7 +286,7 @@ def renderizar(repo, config: Config | None = None) -> None:
     telas = ["Fila", "Ensinar", "Treino", "Histórico"] + (["Usuários"] if e_admin(usuario) else [])
     tela = st.radio("Tela", telas, horizontal=True, label_visibility="collapsed")
     if tela == "Fila":
-        _fila(repo, usuario)
+        _fila(repo, usuario, config)
     elif tela == "Ensinar":
         _ensinar(repo, usuario)
     elif tela == "Usuários":
