@@ -374,3 +374,22 @@ def test_falha_de_aviso_vira_uma_linha_no_log_e_nao_repete_a_cada_ciclo(caplog):
     avisos = [r for r in caplog.records if "avisar a equipe" in r.getMessage()]
     assert len(avisos) == 1 and avisos[0].exc_info is None
     assert "CALLMEBOT_APIKEY_5541988952195" in avisos[0].getMessage() and "ativar" in avisos[0].getMessage()
+
+
+def test_ensinar_grava_exemplo_editado_e_valida():
+    import pytest
+    from atendimento import painel_servico as s
+
+    repo = RepoMemoria()
+    u = {"usuario": "ana", "nome": "Ana"}
+    s.ensinar(repo, u, "ml", "pre_venda_material", "O coturno é de couro?", "Olá! Sim, o material do exterior é couro legítimo.")
+    (e,) = repo.exemplos
+    assert (e["origem"], e["canal"], e["categoria"]) == ("editado", "ml", "pre_venda_material")
+    with pytest.raises(s.AcessoNegado):
+        s.ensinar(repo, None, "ml", "pre_venda_material", "p", "r")
+    for pergunta, resposta, categoria in [("", "r", "pre_venda_material"), ("p", "fala no 48999665790", "pre_venda_material"),
+                                          ("p", "me chama no whatsapp", "pre_venda_material"), ("p", "r", "outro"),
+                                          ("p", "x" * 700, "pre_venda_material")]:
+        with pytest.raises(s.ErroAcao):
+            s.ensinar(repo, u, "shopee", categoria, pergunta, resposta)
+    assert len(repo.exemplos) == 1

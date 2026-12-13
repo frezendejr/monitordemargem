@@ -4,6 +4,8 @@ tela consegue alterar dado sem passar pela checagem."""
 
 from __future__ import annotations
 
+import re
+
 from atendimento import checagens
 from atendimento.modelos import CATEGORIA_NUNCA_AUTO, CATEGORIAS, LIMITE_CARACTERES
 from atendimento.repositorio import agora_iso
@@ -117,3 +119,27 @@ def fila(repo, usuario: dict | None) -> list[dict]:
 
     exigir_login(usuario)
     return listar_fila(repo)
+
+
+def ensinar(repo, usuario: dict | None, familia: str, categoria: str, pergunta: str, resposta: str) -> None:
+    """A equipe escreve uma pergunta de cliente e a resposta certa; vira exemplo 'editado' (o que mais pesa no prompt).
+    Nao envia nada a ninguem."""
+    exigir_login(usuario)
+    if familia not in ("shopee", "ml"):
+        raise ErroAcao("Escolha Shopee ou Mercado Livre")
+    if categoria not in CATEGORIAS or categoria == "outro":
+        raise ErroAcao("Escolha uma categoria (nao vale 'outro')")
+    pergunta, resposta = (pergunta or "").strip(), (resposta or "").strip()
+    if not pergunta or not resposta:
+        raise ErroAcao("Preencha a pergunta e a resposta")
+    canal = "shopee" if familia == "shopee" else "ml_pergunta"
+    if len(resposta) > LIMITE_CARACTERES[canal]:
+        raise ErroAcao(f"A resposta tem {len(resposta)} caracteres e o limite e {LIMITE_CARACTERES[canal]}")
+    if len(pergunta) > 400:
+        raise ErroAcao("A pergunta esta longa demais (maximo 400 caracteres)")
+    for texto in (pergunta, resposta):
+        if re.search(r"\d{5,}|@|https?://|www\.", texto):
+            raise ErroAcao("Tire telefone, e-mail, link e numeros longos (pedido, CPF) do texto")
+    if any(f in (checagens.FORA_DA_PLATAFORMA, checagens.PRECO, checagens.LINK) for f in checagens.checar(resposta, canal)):
+        raise ErroAcao("A resposta leva o cliente para fora da plataforma ou cita preco/link; reescreva")
+    repo.inserir_exemplo(categoria, familia, pergunta, resposta, "editado")

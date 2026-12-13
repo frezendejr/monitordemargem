@@ -156,6 +156,34 @@ def _treino(repo, usuario: dict, config: Config) -> None:
                 st.rerun()
 
 
+def _ensinar(repo, usuario: dict) -> None:
+    st.caption("Escreva uma pergunta de cliente e a resposta certa. O agente passa a usar como modelo "
+               "(vale mais que qualquer outro exemplo). Nada é enviado a ninguém.")
+    sucesso = st.session_state.pop("ensinou_ok", None)
+    if sucesso:
+        st.success(sucesso)
+    versao = st.session_state.get("ensinar_v", 0)
+    canal = st.radio("Canal", ["Shopee", "Mercado Livre"], horizontal=True, key=f"ens_canal_{versao}")
+    categorias = [c for c in CATEGORIAS if c != "outro"]
+    categoria = st.selectbox("Tipo de pergunta", categorias, format_func=_rotulo_categoria, key=f"ens_cat_{versao}")
+    pergunta = st.text_area("Pergunta do cliente", height=90, key=f"ens_perg_{versao}")
+    resposta = st.text_area("Resposta certa", height=170, key=f"ens_resp_{versao}")
+    familia = "shopee" if canal == "Shopee" else "ml"
+    limite = LIMITE_CARACTERES["shopee" if familia == "shopee" else "ml_pergunta"]
+    st.caption(f"{len(resposta.strip())}/{limite} caracteres")
+    for aviso in servico.avisos_do_texto(resposta, "shopee" if familia == "shopee" else "ml_pergunta") if resposta.strip() else []:
+        st.warning(aviso)
+    if st.button("Ensinar o agente", type="primary", use_container_width=True, key=f"ens_ok_{versao}"):
+        try:
+            servico.ensinar(repo, usuario, familia, categoria, pergunta, resposta)
+        except servico.ErroAcao as exc:
+            st.error(str(exc))
+        else:
+            st.session_state["ensinou_ok"] = "Pronto. O agente já usa esta resposta como modelo."
+            st.session_state["ensinar_v"] = versao + 1
+            st.rerun()
+
+
 def _historico(repo, usuario: dict) -> None:
     itens = servico.historico(repo, usuario, limite=50)
     if not itens:
@@ -188,9 +216,11 @@ def renderizar(repo, config: Config | None = None) -> None:
     if topo[1].button("Sair"):
         st.session_state.pop(CHAVE_USUARIO, None)
         st.rerun()
-    tela = st.radio("Tela", ["Fila", "Treino", "Histórico"], horizontal=True, label_visibility="collapsed")
+    tela = st.radio("Tela", ["Fila", "Ensinar", "Treino", "Histórico"], horizontal=True, label_visibility="collapsed")
     if tela == "Fila":
         _fila(repo, usuario)
+    elif tela == "Ensinar":
+        _ensinar(repo, usuario)
     elif tela == "Treino":
         _treino(repo, usuario, config)
     else:
