@@ -385,6 +385,21 @@ class MLClient:
             raise MLApiError(f"Falha ao obter envio {shipping_id}: {resp.status_code} {resp.text}")
         return resp.json()
 
+    def obter_descricao(self, item_id: str) -> str:
+        """Texto da descricao do anuncio (GET /items/{id}/description, plain_text). E onde o vendedor costuma
+        escrever material, cuidados e detalhes que nao estao nos atributos."""
+        access_token = self._access_token_valido()
+        resp = requests.get(
+            f"{BASE_URL}/items/{item_id}/description",
+            headers={"Authorization": f"Bearer {access_token}"},
+            timeout=15,
+        )
+        if resp.status_code == 404:
+            return ""  # anuncio sem descricao
+        if not resp.ok:
+            raise MLApiError(f"Falha ao obter descricao de {item_id}: {resp.status_code} {resp.text}")
+        return str(resp.json().get("plain_text") or "")
+
     def obter_item(self, item_id: str) -> dict:
         """Detalhe COMPLETO do anuncio (MLB...) - category_id, status,
         available_quantity (estoque total) e variations[] (estoque por

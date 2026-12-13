@@ -451,3 +451,21 @@ def test_ml_ficha_e_item_ficam_em_cache_e_erro_do_anuncio_nao_cacheia():
                              {"id": 2, "text": "b", "item_id": "MLB9", "from": {"id": 2}}])
     ColetorML(cli, "c").coletar_perguntas()
     assert cli.pedidos_item == ["MLB9", "MLB9"]  # falhou nas duas: tenta de novo, nao guarda o erro
+
+
+def test_ml_pergunta_traz_item_id_e_descricao_do_anuncio_e_falha_na_descricao_nao_derruba():
+    class ComDescricao(MLFalso):
+        def obter_descricao(self, item_id):
+            return "Coturno em couro legítimo.\n\n  Forro  macio."
+
+    cli = ComDescricao(perguntas=[{"id": 1, "text": "é couro?", "item_id": "MLB1", "from": {"id": 10}}], itens={"MLB1": ITEM_COMPLETO})
+    (e,) = ColetorML(cli, "c").coletar_perguntas()
+    assert e.contexto["item_id"] == "MLB1" and e.contexto["descricao"] == "Coturno em couro legítimo. Forro macio."
+
+    class Quebra(MLFalso):
+        def obter_descricao(self, item_id):
+            raise MLApiError("500")
+
+    cli = Quebra(perguntas=[{"id": 1, "text": "é couro?", "item_id": "MLB1", "from": {"id": 10}}], itens={"MLB1": ITEM_COMPLETO})
+    (e,) = ColetorML(cli, "c").coletar_perguntas()
+    assert e.contexto["item_id"] == "MLB1" and "descricao" not in e.contexto and e.contexto["produto"]

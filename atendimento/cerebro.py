@@ -86,7 +86,8 @@ def montar_exemplos(repo, canal: str) -> str:
     )
 
 
-def montar_mensagem(canal: str, contexto: dict | None, texto_cliente: str, parecidos: list[dict] | None = None) -> str:
+def montar_mensagem(canal: str, contexto: dict | None, texto_cliente: str, parecidos: list[dict] | None = None,
+                    notas: list[str] | None = None) -> str:
     contexto = contexto or {}
     limite = LIMITE_CARACTERES[canal]
     partes = [f"Canal: {_NOME_CANAL[canal]}", f"Limite da resposta: {limite} caracteres (conte espacos)."]
@@ -98,6 +99,12 @@ def montar_mensagem(canal: str, contexto: dict | None, texto_cliente: str, parec
         partes.append("<ficha_tecnica_do_anuncio>\n" + "\n".join(ficha) + "\n</ficha_tecnica_do_anuncio>")
     if contexto.get("cliente_enviou_foto"):
         partes.append("Contexto: o cliente JA enviou foto nesta conversa.")
+    descricao = str(contexto.get("descricao") or "").strip()
+    if descricao:
+        partes.append(f"<descricao_do_anuncio>\n{descricao}\n</descricao_do_anuncio>")
+    notas = [str(n).strip() for n in (notas or []) if str(n).strip()]
+    if notas:
+        partes.append("<notas_da_equipe_sobre_o_produto>\n" + "\n".join(f"- {n}" for n in notas) + "\n</notas_da_equipe_sobre_o_produto>")
     if parecidos:
         blocos = [f"Cliente: {e['pergunta']}\nResposta: {e['resposta']}" for e in parecidos]
         partes.append(
@@ -179,6 +186,16 @@ class Cerebro:
         self._regras = regras
         self._cache_exemplos: dict[str, tuple[float, list[dict]]] = {}
 
+    def _notas(self, contexto: dict | None) -> list[str]:
+        item_id = str((contexto or {}).get("item_id") or "")
+        if not item_id or not hasattr(self.repo, "listar_notas_produto"):
+            return []
+        try:
+            return [n["nota"] for n in self.repo.listar_notas_produto(item_id)]
+        except Exception as exc:  # sem as notas ainda da pra responder
+            logger.warning("Nao consegui as notas do anuncio %s: %s", item_id, exc)
+            return []
+
     def _parecidos(self, canal: str, texto_cliente: str) -> list[dict]:
         """Exemplos (de qualquer categoria) mais parecidos com a pergunta; a lista fica 10 min em memoria."""
         fam, agora = familia_canal(canal), time.monotonic()
@@ -211,7 +228,8 @@ class Cerebro:
                 model=self.config.modelo,
                 max_tokens=MAX_TOKENS,
                 system=sistema,
-                messages=[{"role": "user", "content": montar_mensagem(canal, contexto, texto_cliente, self._parecidos(canal, texto_cliente))}],
+                messages=[{"role": "user", "content": montar_mensagem(
+                    canal, contexto, texto_cliente, self._parecidos(canal, texto_cliente), self._notas(contexto))}],
                 output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA_SAIDA}},
             )
         except Exception as exc:  # rede, chave, limite de uso...

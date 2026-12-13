@@ -214,3 +214,22 @@ def explicar_erro_envio(erro: str | None) -> tuple[str, bool]:
     if "blocked_" in erro:
         return "O Mercado Livre bloqueou o chat desta compra (reclamação, reembolso ou bloqueio do comprador). Resolva no próprio Mercado Livre e use Descartar aqui.", True
     return f"Falha no envio: {erro or 'erro desconhecido'}. Revise e aprove de novo para reenviar.", False
+
+
+def ensinar_sobre_produto(repo, usuario: dict | None, id_: int, nota: str) -> None:
+    """Guarda um fato sobre o anuncio desta pergunta (ex.: 'material: couro legitimo') e apaga o rascunho atual:
+    o robo recoleta a pergunta e refaz a resposta ja com a nota. Vale para as proximas perguntas do mesmo anuncio."""
+    usuario = exigir_login(usuario)
+    m = _mensagem_aberta(repo, id_)
+    item_id = str(((m.get("contexto") or {}).get("item_id")) or "")
+    if not item_id:
+        raise ErroAcao("Esta mensagem nao tem anuncio associado; use 'Aprovar' com a resposta corrigida")
+    nota = (nota or "").strip()
+    if not nota:
+        raise ErroAcao("Escreva a informacao sobre o produto")
+    if len(nota) > 500:
+        raise ErroAcao("A nota esta longa demais (maximo 500 caracteres)")
+    if re.search(r"\d{8,}|@|https?://|www\.", nota):
+        raise ErroAcao("Tire telefone, e-mail e link da nota")
+    repo.salvar_nota_produto(item_id, nota, usuario["usuario"])
+    repo.remover_mensagem_aberta(id_)

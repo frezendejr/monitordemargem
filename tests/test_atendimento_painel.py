@@ -469,3 +469,37 @@ def test_erro_de_bloqueio_do_ml_e_explicado_e_manda_descartar():
     assert explicar_erro_envio("403 blocked_by_algo_novo")[1] is True
     texto, descartar = explicar_erro_envio("timeout")
     assert not descartar and "reenviar" in texto
+
+
+def test_ensinar_sobre_produto_guarda_nota_apaga_o_rascunho_e_a_nota_chega_ao_claude():
+    import pytest
+    from atendimento import painel_servico as s
+    from atendimento.cerebro import montar_mensagem
+
+    repo = RepoMemoria()
+    m = msg(repo)  # helper do arquivo: mensagem pendente
+    repo.atualizar_mensagem(m["id"] if isinstance(m, dict) else m, contexto={"item_id": "MLB1"})
+    id_ = m["id"] if isinstance(m, dict) else m
+    u = {"usuario": "ana"}
+    with pytest.raises(s.ErroAcao):
+        s.ensinar_sobre_produto(repo, u, id_, "  ")
+    with pytest.raises(s.ErroAcao):
+        s.ensinar_sobre_produto(repo, u, id_, "fale no 48999665790 ou http://x.com")
+    with pytest.raises(s.AcessoNegado):
+        s.ensinar_sobre_produto(repo, None, id_, "couro")
+    s.ensinar_sobre_produto(repo, u, id_, "Material do exterior: couro legítimo")
+    assert repo.obter_mensagem(id_) is None
+    assert [n["nota"] for n in repo.listar_notas_produto("MLB1")] == ["Material do exterior: couro legítimo"]
+    assert "<notas_da_equipe_sobre_o_produto>\n- Material do exterior: couro legítimo" in montar_mensagem(
+        "ml_pergunta", {"item_id": "MLB1"}, "é couro?", None, ["Material do exterior: couro legítimo"])
+
+
+def test_ensinar_sobre_produto_sem_anuncio_na_mensagem_e_recusado():
+    import pytest
+    from atendimento import painel_servico as s
+
+    repo = RepoMemoria()
+    m = msg(repo)
+    id_ = m["id"] if isinstance(m, dict) else m
+    with pytest.raises(s.ErroAcao, match="anuncio"):
+        s.ensinar_sobre_produto(repo, {"usuario": "ana"}, id_, "couro")

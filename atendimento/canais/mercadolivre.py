@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from atendimento.canais.base import Entrada, ErroEnvio
 
@@ -11,6 +12,7 @@ logger = logging.getLogger(__name__)
 MAX_HISTORICO = 10
 MAX_FICHA = 30
 MAX_VARIACOES = 40
+MAX_DESCRICAO = 1500
 
 
 def ficha_do_item(item: dict) -> list[str]:
@@ -110,19 +112,24 @@ class ColetorML:
         self.cliente = cliente
         self.conta = conta
         self.agente_id = agente_id
-        self._itens: dict[str, tuple[str, list[str]]] = {}
+        self._itens: dict[str, tuple[str, list[str], str]] = {}
 
-    def _item(self, item_id: str) -> tuple[str, list[str]]:
-        """(titulo, ficha) do anuncio. Em caso de erro devolve vazio e tenta de novo na proxima vez."""
+    def _item(self, item_id: str) -> tuple[str, list[str], str]:
+        """(titulo, ficha, descricao) do anuncio. Em caso de erro devolve vazio e tenta de novo na proxima vez."""
         if not item_id:
-            return "", []
+            return "", [], ""
         if item_id not in self._itens:
             try:
                 item = self.cliente.obter_item(item_id)
-                self._itens[item_id] = (str(item.get("title") or ""), ficha_do_item(item))
             except Exception as exc:  # sem o anuncio ainda da pra responder, so com menos contexto
                 logger.warning("[%s] Nao consegui o anuncio %s: %s", self.conta, item_id, exc)
-                return "", []
+                return "", [], ""
+            try:
+                descricao = re.sub(r"\s+", " ", str(self.cliente.obter_descricao(item_id) or "")).strip()[:MAX_DESCRICAO]
+            except Exception as exc:  # a descricao e um extra
+                logger.warning("[%s] Nao consegui a descricao de %s: %s", self.conta, item_id, exc)
+                descricao = ""
+            self._itens[item_id] = (str(item.get("title") or ""), ficha_do_item(item), descricao)
         return self._itens[item_id]
 
     def coletar_perguntas(self) -> list[Entrada]:
@@ -133,11 +140,15 @@ class ColetorML:
                 continue
             item_id = str(q.get("item_id") or "")
             contexto = {"historico": [], "cliente_enviou_foto": False}
-            titulo, ficha = self._item(item_id)
+            titulo, ficha, descricao = self._item(item_id)
+            if item_id:
+                contexto["item_id"] = item_id
             if titulo:
                 contexto["produto"] = titulo
             if ficha:
                 contexto["ficha"] = ficha
+            if descricao:
+                contexto["descricao"] = descricao
             entradas.append(Entrada(
                 canal="ml_pergunta",
                 conta=self.conta,

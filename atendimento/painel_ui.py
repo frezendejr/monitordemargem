@@ -113,6 +113,20 @@ def _fila(repo, usuario: dict) -> None:
     st.caption(f"{len(texto.strip())}/{limite} caracteres")
     for a in servico.avisos_do_texto(texto, m["canal"]):
         st.warning(a)
+    st.caption("Ao aprovar, o agente aprende com esta resposta; se você editar o texto, aprende com mais peso.")
+    if ctx.get("item_id"):
+        with st.expander("Ensinar o agente sobre este produto"):
+            st.caption("Escreva o que é verdade sobre este anúncio (ex.: material, forro, cuidados). "
+                       "O agente refaz a resposta com isso e usa em todas as próximas perguntas deste anúncio.")
+            nota = st.text_area("Informação sobre o produto", height=90, key=f"nota_{m['id']}")
+            if st.button("Salvar e refazer a resposta", use_container_width=True, key=f"refaz_{m['id']}"):
+                try:
+                    servico.ensinar_sobre_produto(repo, usuario, m["id"], nota)
+                except (servico.ErroAcao, servico.AcessoNegado) as exc:
+                    st.error(str(exc))
+                else:
+                    st.session_state["aviso_painel"] = "Anotado. A resposta nova aparece na fila em até 2 minutos."
+                    st.rerun()
     atual = m.get("categoria") or m.get("categoria_sugerida") or "outro"
     categoria = st.selectbox("Categoria", CATEGORIAS, index=CATEGORIAS.index(atual) if atual in CATEGORIAS else len(CATEGORIAS) - 1,
                              format_func=_rotulo_categoria, key=f"cat_{m['id']}")

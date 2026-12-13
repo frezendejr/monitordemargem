@@ -35,6 +35,9 @@ class Repositorio(Protocol):
     def obter_mensagem(self, id_: int) -> dict | None: ...
     def listar_mensagens(self, status: str | list[str] | None = None, limite: int = 100, recentes: bool = False) -> list[dict]: ...
     def atualizar_mensagem(self, id_: int, **campos) -> None: ...
+    def remover_mensagem_aberta(self, id_: int) -> None: ...
+    def listar_notas_produto(self, item_id: str) -> list[dict]: ...
+    def salvar_nota_produto(self, item_id: str, nota: str, autor: str) -> None: ...
     def listar_exemplos(self, categoria: str, canal: str, limite: int = 4) -> list[dict]: ...
     def inserir_exemplo(self, categoria: str, canal: str | None, pergunta: str, resposta: str, origem: str) -> None: ...
     def contar_exemplos(self, origem: str | None = None) -> int: ...
@@ -141,6 +144,20 @@ class RepoMemoria:
         itens = [m for m in self.mensagens.values() if aceitos is None or m["status"] in aceitos]
         itens.sort(key=lambda m: m["id"], reverse=recentes)
         return [dict(m) for m in itens[:limite]]
+
+    def remover_mensagem_aberta(self, id_: int) -> None:
+        m = self.mensagens.get(id_)
+        if m is None or m["status"] not in ("pendente", "erro"):
+            raise KeyError(id_)
+        del self.mensagens[id_]
+
+    def listar_notas_produto(self, item_id: str) -> list[dict]:
+        return [dict(n) for n in getattr(self, "notas", []) if n["item_id"] == item_id]
+
+    def salvar_nota_produto(self, item_id: str, nota: str, autor: str) -> None:
+        if not hasattr(self, "notas"):
+            self.notas = []
+        self.notas.append({"id": len(self.notas) + 1, "item_id": item_id, "nota": nota, "criado_por": autor, "criado_em": agora_iso()})
 
     def atualizar_mensagem(self, id_: int, **campos) -> None:
         if "status" in campos:
@@ -256,6 +273,26 @@ class RepoSupabase:
         elif status:
             params["status"] = f"in.({','.join(status)})"
         return self._get("atendimento_mensagens", params)
+
+    def remover_mensagem_aberta(self, id_: int) -> None:
+        """Apaga uma mensagem ainda nao resolvida (o robo a recoleta e refaz o rascunho). KeyError se nao existir ou ja resolvida."""
+        r = self.http.delete(
+            f"{self.url}/rest/v1/atendimento_mensagens", params={"id": f"eq.{id_}", "status": "in.(pendente,erro)"},
+            headers=self._h("return=representation"), timeout=20,
+        )
+        r.raise_for_status()
+        if not r.json():
+            raise KeyError(id_)
+
+    def listar_notas_produto(self, item_id: str) -> list[dict]:
+        return self._get("atendimento_notas_produto", {"select": "*", "item_id": f"eq.{item_id}", "order": "id.asc", "limit": 50})
+
+    def salvar_nota_produto(self, item_id: str, nota: str, autor: str) -> None:
+        r = self.http.post(
+            f"{self.url}/rest/v1/atendimento_notas_produto",
+            json={"item_id": item_id, "nota": nota, "criado_por": autor}, headers=self._h(), timeout=20,
+        )
+        r.raise_for_status()
 
     def atualizar_mensagem(self, id_: int, **campos) -> None:
         if "status" in campos:
