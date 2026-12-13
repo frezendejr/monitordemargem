@@ -22,6 +22,7 @@ from atendimento.ciclo import executar_ciclo
 from atendimento.config import Config
 from atendimento.notificacao import NotificadorWhatsApp
 from atendimento.repositorio import RepoSupabase
+from atendimento.seeds import carregar_seeds
 
 logger = logging.getLogger("atendimento.agente")
 
@@ -29,6 +30,15 @@ logger = logging.getLogger("atendimento.agente")
 def montar(config: Config, notificador=None):
     repo = RepoSupabase()
     return repo, Canais(config), Cerebro(config, repo), notificador or NotificadorWhatsApp(repo)
+
+
+def preparar(repo) -> int:
+    """Grava as respostas-modelo iniciais (seeds) que ainda faltam no banco. Idempotente: nao duplica.
+    O robo as le do banco a cada analise; sem isso o Claude responderia so com as regras."""
+    inseridos = carregar_seeds(repo)
+    if inseridos:
+        logger.info("Respostas-modelo iniciais gravadas: %d", inseridos)
+    return inseridos
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -40,6 +50,7 @@ def main(argv: list[str] | None = None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     config = Config.do_ambiente()
     repo, canais, cerebro, notificador = montar(config)
+    preparar(repo)
 
     parar = threading.Event()
     for sinal in (signal.SIGINT, signal.SIGTERM):

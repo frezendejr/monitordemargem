@@ -188,3 +188,12 @@ def test_supabase_desativar_usuario_e_erro_se_nao_existe():
 def test_memoria_desativar_usuario_desconhecido_e_erro():
     with pytest.raises(KeyError):
         RepoMemoria().desativar_usuario("fantasma")
+
+
+def test_agente_preparar_grava_os_seeds_uma_vez_so():
+    from atendimento.agente import preparar
+    from atendimento.seeds import SEEDS
+
+    repo = RepoMemoria()
+    assert preparar(repo) == len(SEEDS) and repo.contar_exemplos() == len(SEEDS)
+    assert preparar(repo) == 0 and repo.contar_exemplos() == len(SEEDS)  # segunda vez nao duplica
