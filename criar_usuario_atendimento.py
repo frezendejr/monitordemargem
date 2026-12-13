@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import getpass
+import os
 import sys
 
 from dotenv import load_dotenv
@@ -43,6 +44,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("nome", nargs="?", default="")
     ap.add_argument("--telefone")
     ap.add_argument("--sem-aviso", action="store_true", help="nao enviar aviso de WhatsApp para esta pessoa")
+    ap.add_argument("--senha-visivel", action="store_true", help="digitar a senha com ela aparecendo na tela (limpa depois)")
     ap.add_argument("--desativar", action="store_true")
     ap.add_argument("--listar", action="store_true")
     args = ap.parse_args(argv)
@@ -68,10 +70,14 @@ def main(argv: list[str] | None = None) -> int:
     if not args.nome:
         print("Informe o nome da pessoa (segundo argumento).")
         return 1
-    senha = getpass.getpass(f"Senha para {args.usuario} (minimo {SENHA_MINIMA} caracteres): ")
-    if senha != getpass.getpass("Repita a senha: "):
-        print("As senhas nao conferem.")
-        return 1
+    if args.senha_visivel:  # para terminais onde o campo escondido nao funciona
+        senha = input(f"Senha para {args.usuario} (minimo {SENHA_MINIMA} caracteres; aparece na tela): ")
+        os.system("cls" if os.name == "nt" else "clear")  # apaga a senha da tela
+    else:
+        senha = getpass.getpass(f"Senha para {args.usuario} (minimo {SENHA_MINIMA} caracteres): ")
+        if senha != getpass.getpass("Repita a senha: "):
+            print("As senhas nao conferem.")
+            return 1
     try:
         r = criar_usuario(repo, args.usuario, args.nome, senha, args.telefone, avisar=not args.sem_aviso)
     except (ValueError, SenhaFraca) as exc:
