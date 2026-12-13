@@ -10,14 +10,19 @@ Contrato do `contexto` (preenchido pela coleta, passo 4; tudo opcional):
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from atendimento import checagens
 from atendimento.config import Config
-from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES
+from atendimento.historico import mais_parecidos
+from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES, PRIORIDADE_ORIGEM, familia_canal
+
+logger = logging.getLogger(__name__)
 
 ARQUIVO_REGRAS = Path(__file__).with_name("regras.md")
 MAX_EXEMPLOS_POR_CATEGORIA = 4
@@ -81,7 +86,7 @@ def montar_exemplos(repo, canal: str) -> str:
     )
 
 
-def montar_mensagem(canal: str, contexto: dict | None, texto_cliente: str) -> str:
+def montar_mensagem(canal: str, contexto: dict | None, texto_cliente: str, parecidos: list[dict] | None = None) -> str:
     contexto = contexto or {}
     limite = LIMITE_CARACTERES[canal]
     partes = [f"Canal: {_NOME_CANAL[canal]}", f"Limite da resposta: {limite} caracteres (conte espacos)."]
@@ -93,6 +98,12 @@ def montar_mensagem(canal: str, contexto: dict | None, texto_cliente: str) -> st
         partes.append("<ficha_tecnica_do_anuncio>\n" + "\n".join(ficha) + "\n</ficha_tecnica_do_anuncio>")
     if contexto.get("cliente_enviou_foto"):
         partes.append("Contexto: o cliente JA enviou foto nesta conversa.")
+    if parecidos:
+        blocos = [f"Cliente: {e['pergunta']}\nResposta: {e['resposta']}" for e in parecidos]
+        partes.append(
+            "<exemplos_parecidos>\nRespostas reais da equipe a perguntas parecidas (use como guia de conteudo e tom; "
+            "so repita a informacao se valer para ESTE produto):\n\n" + "\n\n".join(blocos) + "\n</exemplos_parecidos>"
+        )
     historico = contexto.get("historico") or []
     if historico:
         linhas = []
@@ -166,6 +177,22 @@ class Cerebro:
         self.repo = repo
         self._cliente = cliente
         self._regras = regras
+        self._cache_exemplos: dict[str, tuple[float, list[dict]]] = {}
+
+    def _parecidos(self, canal: str, texto_cliente: str) -> list[dict]:
+        """Exemplos (de qualquer categoria) mais parecidos com a pergunta; a lista fica 10 min em memoria."""
+        fam, agora = familia_canal(canal), time.monotonic()
+        guardado = self._cache_exemplos.get(fam)
+        if not guardado or agora - guardado[0] > 600:
+            todos: list[dict] = []
+            try:
+                for categoria in CATEGORIAS:
+                    todos += self.repo.listar_exemplos(categoria, canal, limite=300)
+            except Exception as exc:  # sem exemplos parecidos ainda da pra responder
+                logger.warning("Nao consegui listar exemplos: %s", exc)
+            todos.sort(key=lambda e: (PRIORIDADE_ORIGEM[e["origem"]], -(e.get("id") or 0)))
+            guardado = self._cache_exemplos[fam] = (agora, todos)
+        return mais_parecidos(guardado[1], texto_cliente)
 
     @property
     def cliente(self):
@@ -184,7 +211,7 @@ class Cerebro:
                 model=self.config.modelo,
                 max_tokens=MAX_TOKENS,
                 system=sistema,
-                messages=[{"role": "user", "content": montar_mensagem(canal, contexto, texto_cliente)}],
+                messages=[{"role": "user", "content": montar_mensagem(canal, contexto, texto_cliente, self._parecidos(canal, texto_cliente))}],
                 output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA_SAIDA}},
             )
         except Exception as exc:  # rede, chave, limite de uso...
