@@ -353,3 +353,24 @@ def test_tela_login_correto_mostra_a_fila_e_aprovar_grava_no_banco(app):
     m = app.repo.obter_mensagem(1)
     assert m["status"] == "aprovada" and m["editada"] and m["contexto"]["agente"]["aprovado_por"] == "maria"
     assert any("Aprovada" in s.value for s in app.success)
+
+
+def test_falha_de_aviso_vira_uma_linha_no_log_e_nao_repete_a_cada_ciclo(caplog):
+    import logging
+    from atendimento import ciclo
+
+    ciclo._ultimo_log_aviso.clear()
+    repo = RepoMemoria()
+    msg(repo)
+    repo.salvar_usuario("ana", "Ana", "h", "5541988952195", True)
+
+    class SemChave(NotificadorWhatsApp):
+        def __init__(self, repo):
+            super().__init__(repo, enviar=lambda tel, txt: (_ for _ in ()).throw(KeyError("CALLMEBOT_APIKEY_5541988952195")))
+
+    caplog.set_level(logging.INFO)
+    for _ in range(3):
+        executar_ciclo(CFG, repo, CanaisFalso(), CerebroFalso(), SemChave(repo))
+    avisos = [r for r in caplog.records if "avisar a equipe" in r.getMessage()]
+    assert len(avisos) == 1 and avisos[0].exc_info is None
+    assert "CALLMEBOT_APIKEY_5541988952195" in avisos[0].getMessage() and "ativar" in avisos[0].getMessage()

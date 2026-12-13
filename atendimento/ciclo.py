@@ -4,6 +4,7 @@ analisa com o Claude, decide (enviar sozinho ou fila) e avisa a equipe."""
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, field
 from typing import Protocol
 
@@ -117,6 +118,19 @@ def _processar_entrada(entrada, repo, canais, cerebro, config: Config, modos: di
     resumo.enviadas_auto += 1
 
 
+_INTERVALO_LOG_AVISO_S = 30 * 60
+_ultimo_log_aviso: dict[str, float] = {}
+
+
+def _avisar_no_log(texto: str) -> None:
+    """Falha de aviso e problema de configuracao, nao de cliente: uma linha, no maximo a cada 30 min por motivo
+    (a falha se repete todo ciclo ate alguem corrigir; sem isso o log vira so isso)."""
+    agora = time.monotonic()
+    if agora - _ultimo_log_aviso.get(texto, -_INTERVALO_LOG_AVISO_S) >= _INTERVALO_LOG_AVISO_S:
+        _ultimo_log_aviso[texto] = agora
+        logger.warning(texto)
+
+
 def avisar_equipe(repo, notificador: Notificador | None, resumo: Resumo) -> None:
     if notificador is None:
         return
@@ -126,10 +140,10 @@ def avisar_equipe(repo, notificador: Notificador | None, resumo: Resumo) -> None
     try:
         notificador.avisar(pendentes)
     except SemDestinatario as exc:
-        logger.warning("Equipe nao avisada: %s", exc)
+        _avisar_no_log(f"Equipe nao avisada: {exc}")
         return
-    except Exception:
-        logger.exception("Nao consegui avisar a equipe; tento de novo no proximo ciclo")
+    except Exception as exc:
+        _avisar_no_log(f"Nao consegui avisar a equipe (tento de novo no proximo ciclo): {exc}")
         return
     agora = agora_iso()
     for m in pendentes:

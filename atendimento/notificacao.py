@@ -60,6 +60,13 @@ def montar_texto(pendentes: list[dict], link: str | None) -> str:
     return f"{texto} Abra o painel: {link}" if link else texto
 
 
+def _descrever(exc: Exception) -> str:
+    if isinstance(exc, KeyError) and exc.args:
+        return (f"falta {exc.args[0]} no .env da VM (no CallMeBot, a pessoa precisa ativar o numero "
+                "e a chave que ela recebe vai nessa variavel)")
+    return f"{type(exc).__name__}: {exc}"
+
+
 class NotificadorWhatsApp:
     def __init__(self, repo, link_painel: str | None = None, provider: str | None = None, enviar=None):
         self.repo = repo
@@ -81,7 +88,6 @@ class NotificadorWhatsApp:
                 enviar(u["telefone"], texto)
                 enviados += 1
             except Exception as exc:  # um numero com problema nao pode impedir os outros
-                falhas.append(f"{u['usuario']}: {type(exc).__name__}: {exc}")
-                logger.warning("Aviso para %s falhou: %s", u["usuario"], exc)
+                falhas.append(f"{u['usuario']}: {_descrever(exc)}")
         if not enviados:
             raise RuntimeError("Nenhum aviso foi entregue: " + "; ".join(falhas))
