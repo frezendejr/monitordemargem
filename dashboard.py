@@ -1623,14 +1623,21 @@ with aba_visao:
             # Sem meta cadastrada, cai pro sinal (positivo/negativo) como
             # unico criterio disponivel.
             status_margem_real = (margem_real >= meta_margem_periodo) if meta_margem_periodo else (margem_real >= 0)
-            _kpi_card("📊 Margem", _fmt_moeda(margem_real), "green" if status_margem_real else "red")
+            _kpi_card(
+                "📊 Margem", _fmt_moeda(margem_real), "green" if status_margem_real else "red",
+                sub=(f"<b>{pct1(margem_real / faturamento_real)}</b> do faturamento" if faturamento_real else None),
+            )
         with cm4:
             pct_margem = (margem_real / meta_margem_periodo * 100) if meta_margem_periodo else None
             _kpi_card(
                 "🎯 Meta de Margem",
                 _fmt_moeda(meta_margem_periodo) if not meta_incompleta else "sem meta",
                 "neutral",
-                sub=(f"{pct_margem - 100:+.1f}% da meta" if pct_margem is not None else None),
+                sub="<br>".join(filter(None, [
+                    (f"<b>{pct1(meta_margem_periodo / meta_fat_periodo)}</b> do faturamento"
+                     if (meta_fat_periodo and meta_margem_periodo and not meta_incompleta) else None),
+                    (f"{pct_margem - 100:+.1f}% da meta" if pct_margem is not None else None),
+                ])) or None,
             )
         if meta_incompleta:
             st.caption("⚠️ Algum mês do período selecionado ainda não tem meta cadastrada acima.")
