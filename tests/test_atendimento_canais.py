@@ -267,7 +267,8 @@ class MLFalso:
     def obter_item(self, item_id):
         self.pedidos_item.append(item_id)
         if item_id not in self.itens: raise MLApiError("403")
-        return {"title": self.itens[item_id]}
+        item = self.itens[item_id]
+        return item if isinstance(item, dict) else {"title": item}
     def responder_pergunta(self, qid, texto): self.respondidas.append((qid, texto))
     def enviar_mensagem(self, caminho, dest, texto): self.enviadas.append((caminho, dest, texto))
 
@@ -407,3 +408,46 @@ def test_config_contas_e_ambiente():
     assert c.shopee_lojas == ("shopee_1", "shopee_2") and len(c.ml_contas) == 4 and c.shopee_ambiente == "prod"
     c = Config.do_ambiente({"ML_CONTAS": "meli_conta_2, meli_conta_3", "SHOPEE_LOJAS": "shopee_1", "SHOPEE_AMBIENTE": "test"})
     assert c.ml_contas == ("meli_conta_2", "meli_conta_3") and c.shopee_ambiente == "test"
+
+
+ITEM_COMPLETO = {
+    "title": "Coturno Dakota D2441",
+    "attributes": [
+        {"id": "MATERIAL", "name": "Material do exterior", "value_name": "Couro"},
+        {"id": "HEEL", "name": "Altura do salto", "value_name": "4 cm"},
+        {"id": "X", "name": "Sem valor", "value_name": None},
+    ],
+    "variations": [
+        {"available_quantity": 7777, "attribute_combinations": [{"name": "Tamanho", "value_name": "36"}, {"name": "Cor", "value_name": "Preto"}]},
+        {"available_quantity": 0, "attribute_combinations": [{"name": "Tamanho", "value_name": "37"}, {"name": "Cor", "value_name": "Preto"}]},
+        {"available_quantity": 8888, "attribute_combinations": [{"name": "Tamanho", "value_name": "38"}, {"name": "Cor", "value_name": "Preto"}]},
+    ],
+}
+
+
+def test_ml_pergunta_traz_ficha_tecnica_e_so_variacoes_com_estoque_sem_quantidade():
+    cli = MLFalso(perguntas=[{"id": 1, "text": "é couro?", "item_id": "MLB1", "from": {"id": 10}}], itens={"MLB1": ITEM_COMPLETO})
+    (e,) = ColetorML(cli, "c").coletar_perguntas()
+    ficha = e.contexto["ficha"]
+    assert "Material do exterior: Couro" in ficha and "Altura do salto: 4 cm" in ficha
+    assert not any("Sem valor" in l for l in ficha)
+    assert ficha[-1] == "Variacoes com estoque: Tamanho: 36 / Cor: Preto; Tamanho: 38 / Cor: Preto"
+    assert "7777" not in " ".join(ficha) and "8888" not in " ".join(ficha)  # nunca a quantidade
+
+
+def test_ficha_sem_variacoes_so_informa_se_ha_estoque_e_sem_dados_nao_inventa_nada():
+    from atendimento.canais.mercadolivre import ficha_do_item
+
+    assert ficha_do_item({"available_quantity": 5}) == ["Estoque: disponivel"]
+    assert ficha_do_item({"available_quantity": 0}) == ["Estoque: indisponivel"]
+    assert ficha_do_item({"title": "x"}) == []
+    # variacoes sem o campo de quantidade: nao da pra afirmar nada sobre estoque
+    assert ficha_do_item({"variations": [{"attribute_combinations": [{"name": "Tamanho", "value_name": "36"}]}]}) == []
+    assert ficha_do_item({"variations": [{"available_quantity": 0, "attribute_combinations": [{"name": "T", "value_name": "1"}]}]}) == ["Variacoes com estoque: nenhuma"]
+
+
+def test_ml_ficha_e_item_ficam_em_cache_e_erro_do_anuncio_nao_cacheia():
+    cli = MLFalso(perguntas=[{"id": 1, "text": "a", "item_id": "MLB9", "from": {"id": 1}},
+                             {"id": 2, "text": "b", "item_id": "MLB9", "from": {"id": 2}}])
+    ColetorML(cli, "c").coletar_perguntas()
+    assert cli.pedidos_item == ["MLB9", "MLB9"]  # falhou nas duas: tenta de novo, nao guarda o erro

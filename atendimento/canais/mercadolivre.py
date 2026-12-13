@@ -9,6 +9,34 @@ from atendimento.canais.base import Entrada, ErroEnvio
 logger = logging.getLogger(__name__)
 
 MAX_HISTORICO = 10
+MAX_FICHA = 30
+MAX_VARIACOES = 40
+
+
+def ficha_do_item(item: dict) -> list[str]:
+    """Linhas "Nome: valor" da ficha tecnica do anuncio (material, cor, salto...) e quais variacoes
+    (tamanho/cor) ainda tem estoque. So disponibilidade, nunca quantidade."""
+    linhas = []
+    for a in item.get("attributes") or []:
+        nome, valor = str(a.get("name") or "").strip(), str(a.get("value_name") or "").strip()
+        if nome and valor and len(linhas) < MAX_FICHA:
+            linhas.append(f"{nome}: {valor[:120]}")
+    variacoes = item.get("variations") or []
+    if variacoes and any("available_quantity" in v for v in variacoes):
+        com_estoque = []
+        for v in variacoes:
+            if (v.get("available_quantity") or 0) <= 0:
+                continue
+            combo = " / ".join(
+                f"{c.get('name')}: {c.get('value_name')}"
+                for c in v.get("attribute_combinations") or [] if c.get("value_name")
+            )
+            if combo and combo not in com_estoque:
+                com_estoque.append(combo)
+        linhas.append("Variacoes com estoque: " + ("; ".join(com_estoque[:MAX_VARIACOES]) if com_estoque else "nenhuma"))
+    elif not variacoes and item.get("available_quantity") is not None:
+        linhas.append("Estoque: " + ("disponivel" if (item["available_quantity"] or 0) > 0 else "indisponivel"))
+    return linhas
 
 
 def _texto(msg: dict) -> str:
@@ -82,16 +110,20 @@ class ColetorML:
         self.cliente = cliente
         self.conta = conta
         self.agente_id = agente_id
-        self._titulos: dict[str, str] = {}
+        self._itens: dict[str, tuple[str, list[str]]] = {}
 
-    def _titulo(self, item_id: str) -> str:
-        if item_id and item_id not in self._titulos:
+    def _item(self, item_id: str) -> tuple[str, list[str]]:
+        """(titulo, ficha) do anuncio. Em caso de erro devolve vazio e tenta de novo na proxima vez."""
+        if not item_id:
+            return "", []
+        if item_id not in self._itens:
             try:
-                self._titulos[item_id] = str(self.cliente.obter_item(item_id).get("title") or "")
-            except Exception as exc:  # sem o titulo ainda da pra responder, so com menos contexto
-                logger.warning("[%s] Nao consegui o titulo do anuncio %s: %s", self.conta, item_id, exc)
-                return ""
-        return self._titulos.get(item_id, "")
+                item = self.cliente.obter_item(item_id)
+                self._itens[item_id] = (str(item.get("title") or ""), ficha_do_item(item))
+            except Exception as exc:  # sem o anuncio ainda da pra responder, so com menos contexto
+                logger.warning("[%s] Nao consegui o anuncio %s: %s", self.conta, item_id, exc)
+                return "", []
+        return self._itens[item_id]
 
     def coletar_perguntas(self) -> list[Entrada]:
         entradas = []
@@ -101,9 +133,11 @@ class ColetorML:
                 continue
             item_id = str(q.get("item_id") or "")
             contexto = {"historico": [], "cliente_enviou_foto": False}
-            titulo = self._titulo(item_id)
+            titulo, ficha = self._item(item_id)
             if titulo:
                 contexto["produto"] = titulo
+            if ficha:
+                contexto["ficha"] = ficha
             entradas.append(Entrada(
                 canal="ml_pergunta",
                 conta=self.conta,

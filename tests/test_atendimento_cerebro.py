@@ -263,3 +263,17 @@ def test_analise_traz_as_falhas_de_codigo_mesmo_com_confianca_alta():
     a = interpretar(_json(resposta="Sai por R$ 59 e chame no WhatsApp.", confianca=0.99), "shopee")
     assert a.confianca == 0.99
     assert set(a.falhas) >= {checagens.PRECO, checagens.FORA_DA_PLATAFORMA}
+
+
+def test_ficha_tecnica_vai_ao_claude_entre_tags_e_ficha_vazia_nao_aparece():
+    msg = montar_mensagem("ml_pergunta", {"produto": "Coturno", "ficha": ["Material do exterior: Couro", "  ", "Cor: Preto"]}, "é couro?")
+    assert "<ficha_tecnica_do_anuncio>\nMaterial do exterior: Couro\nCor: Preto\n</ficha_tecnica_do_anuncio>" in msg
+    assert "ficha_tecnica" not in montar_mensagem("ml_pergunta", {"produto": "Coturno", "ficha": []}, "é couro?")
+    assert "ficha_tecnica" not in montar_mensagem("shopee", {}, "oi")
+
+
+def test_regras_tratam_a_ficha_como_dado_e_proibem_inventar():
+    from atendimento.cerebro import carregar_regras
+
+    regras = carregar_regras()
+    assert "<ficha_tecnica_do_anuncio>" in regras and "não invente" in regras

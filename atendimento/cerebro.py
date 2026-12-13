@@ -88,6 +88,9 @@ def montar_mensagem(canal: str, contexto: dict | None, texto_cliente: str) -> st
     produto = (contexto.get("produto") or "").strip()
     if produto:
         partes.append(f"<produto>{produto}</produto>")
+    ficha = [str(l).strip() for l in (contexto.get("ficha") or []) if str(l).strip()]
+    if ficha:
+        partes.append("<ficha_tecnica_do_anuncio>\n" + "\n".join(ficha) + "\n</ficha_tecnica_do_anuncio>")
     if contexto.get("cliente_enviou_foto"):
         partes.append("Contexto: o cliente JA enviou foto nesta conversa.")
     historico = contexto.get("historico") or []
