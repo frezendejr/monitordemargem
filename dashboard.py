@@ -62,6 +62,11 @@ def _config(chave: str) -> str:
     return os.environ[chave]
 
 
+from atendimento.acesso_monitor import exigir_login  # noqa: E402
+
+exigir_login(st, _config)  # nada abaixo roda sem usuario autorizado (lista MONITOR_USUARIOS nos Secrets)
+
+
 def _hoje_brasilia() -> date:
     """date.today() usa o fuso do SERVIDOR - o dashboard roda no Streamlit
     Community Cloud, cujo relogio e UTC. Como Brasilia esta 3h atras, isso

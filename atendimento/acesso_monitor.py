@@ -1,0 +1,70 @@
+"""Login do dashboard de margem (dashboard.py), com os mesmos usuarios do painel de atendimento.
+
+O dashboard mostra margem e custo, entao nem todo usuario do atendimento deve ver. Quem pode entrar e
+a lista MONITOR_USUARIOS (nos Secrets do app, separada por virgula). Sem essa lista, ninguem entra.
+O dashboard usa a chave anonima para ler os dados; esta tela usa a SUPABASE_SERVICE_ROLE_KEY (tambem
+nos Secrets) so para conferir usuario e senha.
+"""
+
+from __future__ import annotations
+
+import re
+
+from atendimento.auth import LoginBloqueado, autenticar, normalizar_usuario
+
+CHAVE_SESSAO = "usuario_monitor"
+
+
+def lista_permitidos(texto: str | None) -> frozenset[str]:
+    return frozenset(u for u in (normalizar_usuario(p) for p in re.split(r"[,;\s]+", texto or "")) if u)
+
+
+def validar_acesso(repo, usuario: str, senha: str, permitidos: frozenset[str], limite=None) -> tuple[dict | None, str | None]:
+    """(usuario, None) se pode entrar; (None, mensagem) se nao."""
+    try:
+        logado = autenticar(repo, usuario, senha, limite)
+    except LoginBloqueado as exc:
+        return None, str(exc)
+    if not logado:
+        return None, "Usuário ou senha incorretos."
+    if normalizar_usuario(logado.get("usuario")) not in permitidos:
+        return None, "Este usuário não tem acesso ao monitor de margem."
+    return logado, None
+
+
+def exigir_login(st, config) -> dict:
+    """Chame logo depois do set_page_config. So devolve se houver usuario autorizado; senao mostra o login e para a pagina.
+    `st` e o modulo streamlit; `config(chave)` le dos Secrets/.env (levanta se faltar)."""
+    try:
+        permitidos = lista_permitidos(config("MONITOR_USUARIOS"))
+        url, chave = config("SUPABASE_URL"), config("SUPABASE_SERVICE_ROLE_KEY")
+    except (KeyError, Exception):
+        st.title("Margem Grupo Amo")
+        st.error("O login do monitor ainda não está configurado (faltam SUPABASE_SERVICE_ROLE_KEY e MONITOR_USUARIOS nos Secrets).")
+        st.stop()
+    logado = st.session_state.get(CHAVE_SESSAO)
+    if logado and normalizar_usuario(logado.get("usuario")) in permitidos:
+        with st.sidebar:
+            st.caption(f"Logado: {logado.get('nome') or logado['usuario']}")
+            if st.button("Sair"):
+                st.session_state.pop(CHAVE_SESSAO, None)
+                st.rerun()
+        return logado
+    st.session_state.pop(CHAVE_SESSAO, None)
+
+    st.title("Margem Grupo Amo")
+    st.caption("Acesso restrito.")
+    with st.form("login_monitor"):
+        usuario = st.text_input("Usuário")
+        senha = st.text_input("Senha", type="password")
+        entrar = st.form_submit_button("Entrar", type="primary")
+    if entrar:
+        from atendimento.repositorio import RepoSupabase
+
+        logado, erro = validar_acesso(RepoSupabase(url, chave), usuario, senha, permitidos)
+        if erro:
+            st.error(erro)
+        else:
+            st.session_state[CHAVE_SESSAO] = logado
+            st.rerun()
+    st.stop()
