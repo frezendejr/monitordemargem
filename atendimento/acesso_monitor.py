@@ -14,6 +14,7 @@ import re
 from atendimento.auth import LoginBloqueado, autenticar, normalizar_usuario, pode_atendimento, pode_monitor
 
 CHAVE_SESSAO = "usuario_monitor"
+COOKIE = "monitor_sessao"
 URL_ATENDIMENTO = "https://monitordemargem-e4r9dt2pynua4fgfydhmy9.streamlit.app/"  # painel de atendimento (outro app)
 
 
@@ -54,31 +55,46 @@ def exigir_login(st, config) -> dict:
         st.title("Margem Grupo Amo")
         st.error("O login do monitor ainda não está configurado (falta SUPABASE_SERVICE_ROLE_KEY nos Secrets).")
         st.stop()
+    from atendimento import sessao
+    from atendimento.repositorio import RepoSupabase
+
+    repo = RepoSupabase(url, chave)
     logado = st.session_state.get(CHAVE_SESSAO)
+    if not logado:  # cookie de um acesso anterior neste navegador
+        do_cookie = sessao.usuario_do_cookie(st, repo, COOKIE, chave)
+        if do_cookie and pode_monitor(do_cookie, permitidos):
+            logado = st.session_state[CHAVE_SESSAO] = do_cookie
     if logado and pode_monitor(logado, permitidos):
+        token = st.session_state.pop("gravar_cookie", None)
+        if token:
+            sessao.gravar_cookie(st, COOKIE, token)
         with st.sidebar:
             st.caption(f"Logado: {logado.get('nome') or logado['usuario']}")
             if pode_atendimento(logado):
                 st.link_button("💬 Atendimento", _url_atendimento(config), use_container_width=True)
             if st.button("Sair"):
                 st.session_state.pop(CHAVE_SESSAO, None)
+                sessao.esquecer_login(st)
                 st.rerun()
         return logado
     st.session_state.pop(CHAVE_SESSAO, None)
+    if st.session_state.pop("apagar_cookie", None):
+        sessao.apagar_cookie(st, COOKIE)
 
     st.title("Margem Grupo Amo")
     st.caption("Acesso restrito.")
     with st.form("login_monitor"):
         usuario = st.text_input("Usuário")
         senha = st.text_input("Senha", type="password")
+        lembrar = st.checkbox("Manter conectado neste aparelho por 30 dias", value=True)
         entrar = st.form_submit_button("Entrar", type="primary")
     if entrar:
-        from atendimento.repositorio import RepoSupabase
-
-        logado, erro = validar_acesso(RepoSupabase(url, chave), usuario, senha, permitidos)
+        logado, erro = validar_acesso(repo, usuario, senha, permitidos)
         if erro:
             st.error(erro)
         else:
             st.session_state[CHAVE_SESSAO] = logado
+            if lembrar:
+                sessao.lembrar_login(st, repo, logado["usuario"], chave)
             st.rerun()
     st.stop()

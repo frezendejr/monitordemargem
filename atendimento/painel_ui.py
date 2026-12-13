@@ -8,12 +8,14 @@ from datetime import datetime, timezone
 import streamlit as st
 
 from atendimento import painel_servico as servico
+from atendimento import sessao
 from atendimento.auth import LoginBloqueado, autenticar, e_admin, pode_atendimento
 from atendimento.config import Config
 from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES
 from atendimento.prazo import horas_desde
 
 CHAVE_USUARIO = "usuario_painel"
+COOKIE = "atendimento_sessao"
 NOME_CANAL = {"shopee": "Shopee", "ml_pergunta": "ML · pergunta pública", "ml_mensagem": "ML · mensagem"}
 NOME_STATUS = {"enviada": "Enviada", "enviada_auto": "Enviada (automática)", "descartada": "Descartada", "aprovada": "Aprovada (enviando)"}
 
@@ -58,6 +60,7 @@ def _tela_login(repo) -> None:
     with st.form("login"):
         usuario = st.text_input("Usuário")
         senha = st.text_input("Senha", type="password")
+        lembrar = st.checkbox("Manter conectado neste aparelho por 30 dias", value=True)
         entrar = st.form_submit_button("Entrar", type="primary", use_container_width=True)
     if not entrar:
         return
@@ -73,6 +76,8 @@ def _tela_login(repo) -> None:
         st.error("Este usuário não tem acesso ao atendimento.")
         return
     st.session_state[CHAVE_USUARIO] = logado
+    if lembrar:
+        sessao.lembrar_login(st, repo, logado["usuario"], getattr(repo, "key", "") or "")
     st.rerun()
 
 
@@ -274,14 +279,25 @@ def renderizar(repo, config: Config | None = None) -> None:
     st.set_page_config(page_title="Atendimento", page_icon="💬", layout="centered")
     st.markdown(_CSS, unsafe_allow_html=True)
     usuario = st.session_state.get(CHAVE_USUARIO)
+    segredo = getattr(repo, "key", "") or ""
+    if not usuario and segredo:  # cookie de um acesso anterior neste navegador
+        do_cookie = sessao.usuario_do_cookie(st, repo, COOKIE, segredo)
+        if do_cookie and pode_atendimento(do_cookie):
+            usuario = st.session_state[CHAVE_USUARIO] = do_cookie
     if not usuario:
+        if st.session_state.pop("apagar_cookie", None):
+            sessao.apagar_cookie(st, COOKIE)
         _tela_login(repo)
         return
+    token = st.session_state.pop("gravar_cookie", None)
+    if token:
+        sessao.gravar_cookie(st, COOKIE, token)
     config = config or Config.do_ambiente()
     topo = st.columns([3, 1])
     topo[0].markdown(f"Olá, **{usuario.get('nome') or usuario['usuario']}**")
     if topo[1].button("Sair"):
         st.session_state.pop(CHAVE_USUARIO, None)
+        sessao.esquecer_login(st)
         st.rerun()
     telas = ["Fila", "Ensinar", "Treino", "Histórico"] + (["Usuários"] if e_admin(usuario) else [])
     tela = st.radio("Tela", telas, horizontal=True, label_visibility="collapsed")
