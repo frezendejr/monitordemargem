@@ -126,12 +126,35 @@ def _fila(repo, usuario: dict, config: Config) -> None:
         st.caption(f"Confiança do agente: {float(m['confianca']):.0%}")
 
     limite = LIMITE_CARACTERES[m["canal"]]
-    texto = st.text_area(f"Resposta (máx. {limite} caracteres)", value=m.get("resposta_final") or m.get("rascunho") or "",
-                         height=220, key=f"txt_{m['id']}")
-    st.caption(f"{len(texto.strip())}/{limite} caracteres")
+    chave_txt = f"txt_{m['id']}"
+    rascunho = (m.get("rascunho") or "").strip()
+
+    def _do_zero():
+        st.session_state[chave_txt] = ""
+
+    st.markdown("**Sua resposta ao cliente**")
+    st.caption("Esta é a sugestão do agente. Pode editar, apagar e escrever a sua: é isto que será enviado "
+               "e é com isto que o agente aprende.")
+    texto = st.text_area("Resposta que será enviada", value=m.get("resposta_final") or rascunho, height=220,
+                         key=chave_txt, label_visibility="collapsed")
+    c_cont, c_zero = st.columns([3, 2])
+    c_cont.caption(f"{len(texto.strip())}/{limite} caracteres")
+    c_zero.button("Apagar e escrever a minha", on_click=_do_zero, key=f"zero_{m['id']}", use_container_width=True)
     for a in servico.avisos_do_texto(texto, m["canal"]):
         st.warning(a)
-    st.caption("Ao aprovar, o agente aprende com esta resposta; se você editar o texto, aprende com mais peso.")
+
+    atual = m.get("categoria") or m.get("categoria_sugerida") or "outro"
+    categoria = st.selectbox("Tipo da pergunta (o agente aprende dentro desta categoria)", CATEGORIAS,
+                             index=CATEGORIAS.index(atual) if atual in CATEGORIAS else len(CATEGORIAS) - 1,
+                             format_func=_rotulo_categoria, key=f"cat_{m['id']}")
+    nivel, aprendizado = servico.situacao_do_aprendizado(m, texto, categoria)
+    if nivel in ("editada", "categoria_trocada"):
+        st.success("✏️ " + aprendizado)
+    elif nivel == "aprovada":
+        st.info("✅ " + aprendizado)
+    else:
+        st.warning("⚠️ " + aprendizado)
+
     if ctx.get("item_id"):
         with st.expander("Ensinar o agente sobre este produto"):
             st.caption("Escreva o que é verdade sobre este anúncio (ex.: material, forro, cuidados). "
@@ -145,17 +168,16 @@ def _fila(repo, usuario: dict, config: Config) -> None:
                 else:
                     st.session_state["aviso_painel"] = "Anotado. A resposta nova aparece na fila em até 2 minutos."
                     st.rerun()
-    atual = m.get("categoria") or m.get("categoria_sugerida") or "outro"
-    categoria = st.selectbox("Categoria", CATEGORIAS, index=CATEGORIAS.index(atual) if atual in CATEGORIAS else len(CATEGORIAS) - 1,
-                             format_func=_rotulo_categoria, key=f"cat_{m['id']}")
 
-    if st.button("Aprovar e enviar", type="primary", use_container_width=True, key=f"ok_{m['id']}"):
+    rotulo = "Enviar minha resposta e ensinar o agente" if nivel in ("editada", "categoria_trocada") else "Aprovar e enviar"
+    if st.button(rotulo, type="primary", use_container_width=True, key=f"ok_{m['id']}"):
         try:
             servico.aprovar(repo, usuario, m["id"], texto, categoria)
         except (servico.ErroAcao, servico.AcessoNegado) as exc:
             st.error(str(exc))
         else:
-            st.session_state["aviso_painel"] = "Aprovada. O envio sai em até 1 minuto."
+            st.session_state["aviso_painel"] = ("Aprovada. Sai em até 1 minuto e, depois de enviada, o agente guarda a sua resposta como exemplo."
+                                                if nivel != "sem_categoria" else "Aprovada. O envio sai em até 1 minuto (sem ensinar o agente: categoria “outro”).")
             st.rerun()
     c1, c2 = st.columns(2)
     if c1.button("Descartar", use_container_width=True, key=f"desc_{m['id']}"):

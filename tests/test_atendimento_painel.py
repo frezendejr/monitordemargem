@@ -346,9 +346,12 @@ def test_tela_login_correto_mostra_a_fila_e_aprovar_grava_no_banco(app):
     app.run()
     assert "TEXTO-PRIVADO-DO-CLIENTE" in _textos(app)
     assert app.text_area[0].value == "Temos do 34 ao 40."
-    aprovar = next(b for b in app.button if b.label == "Aprovar e enviar")
+    assert next(b for b in app.button if b.label == "Aprovar e enviar")  # sem editar: so aprova
+    assert any("Sem alterações" in e.value for e in app.info)
     app.text_area[0].set_value("Temos do 34 ao 40, pode escolher.")
-    aprovar.click()
+    app.run()
+    assert any("SUA versão" in e.value for e in app.success)  # avisa, antes de enviar, que vai aprender
+    next(b for b in app.button if b.label == "Enviar minha resposta e ensinar o agente").click()
     app.run()
     m = app.repo.obter_mensagem(1)
     assert m["status"] == "aprovada" and m["editada"] and m["contexto"]["agente"]["aprovado_por"] == "maria"
@@ -503,3 +506,46 @@ def test_ensinar_sobre_produto_sem_anuncio_na_mensagem_e_recusado():
     id_ = m["id"] if isinstance(m, dict) else m
     with pytest.raises(s.ErroAcao, match="anuncio"):
         s.ensinar_sobre_produto(repo, {"usuario": "ana"}, id_, "couro")
+
+
+# ================================================================= o que o agente aprende com a resposta na tela
+
+def test_situacao_do_aprendizado_cobre_cada_caso():
+    from atendimento.painel_servico import situacao_do_aprendizado as s
+
+    m = {"rascunho": "Temos do 34 ao 40.", "categoria_sugerida": "pre_venda_numeracao"}
+    assert s(m, "Temos do 34 ao 40.", "pre_venda_numeracao")[0] == "aprovada"
+    assert s(m, "  Temos do 34 ao 40.  ", "pre_venda_numeracao")[0] == "aprovada"
+    assert s(m, "Tem do 34 ao 38.", "pre_venda_numeracao")[0] == "editada"
+    assert s(m, "Temos do 34 ao 40.", "pre_venda_outros")[0] == "categoria_trocada"
+    assert s(m, "", "pre_venda_numeracao")[0] == "sem_texto"
+    nivel, aviso = s(m, "Tem do 34 ao 38.", "outro")  # texto editado, mas 'outro' nao gera exemplo
+    assert nivel == "sem_categoria" and "NÃO ensina" in aviso
+
+
+def test_o_aviso_da_tela_bate_com_o_que_realmente_vira_exemplo():
+    """Consistencia: o que o aviso promete e o que o ciclo grava depois do envio."""
+    from atendimento.ciclo import registrar_exemplo
+    from atendimento.painel_servico import aprovar, situacao_do_aprendizado
+
+    for texto, cat, vira_exemplo in (("Versão da Maria.", "pre_venda_numeracao", True), ("Versão da Maria.", "outro", False)):
+        repo = repo_com_usuario()
+        i = msg(repo)
+        nivel, _ = situacao_do_aprendizado(repo.obter_mensagem(i), texto, cat)
+        aprovar(repo, USER, i, texto, cat)
+        registrar_exemplo(repo, repo.obter_mensagem(i))
+        assert (repo.contar_exemplos() > 0) == vira_exemplo == (nivel != "sem_categoria")
+
+
+def test_botao_apagar_e_escrever_a_minha_limpa_o_campo_e_pede_resposta(app):
+    app.text_input[0].set_value("maria")
+    app.text_input[1].set_value("senha-boa-123")
+    app.button[0].click()
+    app.run()
+    next(b for b in app.button if b.label == "Apagar e escrever a minha").click()
+    app.run()
+    assert app.text_area[0].value == ""
+    assert any("Escreva a resposta" in e.value for e in app.warning)
+    app.text_area[0].set_value("Minha resposta do zero.")
+    app.run()
+    assert any("SUA versão" in e.value for e in app.success)

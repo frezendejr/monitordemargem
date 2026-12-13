@@ -79,6 +79,25 @@ def aprovar(repo, usuario: dict | None, id_: int, texto_final: str, categoria_fi
     )
 
 
+def situacao_do_aprendizado(m: dict, texto: str, categoria: str) -> tuple[str, str]:
+    """(nivel, mensagem) do que o agente aprende se a pessoa aprovar AGORA com este texto e esta categoria.
+    nivel: 'sem_texto' | 'sem_categoria' | 'editada' | 'aprovada' | 'categoria_trocada'. Espelha aprovar() + registrar_exemplo()."""
+    texto = (texto or "").strip()
+    if not texto:
+        return "sem_texto", "Escreva a resposta para poder enviar."
+    if categoria == CATEGORIA_NUNCA_AUTO:
+        return "sem_categoria", ('Categoria "outro" envia a resposta, mas NÃO ensina o agente. '
+                                 "Escolha o tipo da pergunta abaixo para ele aprender com ela.")
+    sugerida = m.get("categoria_sugerida") or m.get("categoria")
+    if texto != (m.get("rascunho") or "").strip():
+        return "editada", ("Você mudou a resposta: ao enviar, o agente guarda a SUA versão como exemplo da categoria "
+                           f"“{categoria.replace('_', ' ')}” (vale mais que os outros exemplos).")
+    if categoria != sugerida:
+        return "categoria_trocada", ("Você mudou a categoria: ao enviar, o agente aprende que esta pergunta é "
+                                     f"“{categoria.replace('_', ' ')}”.")
+    return "aprovada", "Sem alterações: ao enviar, o agente guarda esta resposta como exemplo aprovado."
+
+
 def descartar(repo, usuario: dict | None, id_: int) -> None:
     """Nao responde (ex.: ja resolvido direto no app do marketplace)."""
     usuario = exigir_login(usuario)
