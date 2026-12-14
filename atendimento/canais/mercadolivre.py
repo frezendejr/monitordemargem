@@ -187,9 +187,13 @@ class ColetorML:
             try:
                 numero, envio_id = origem.group(2), ""
                 if origem.group(1) == "packs":
-                    pack = self.cliente.obter_pack(numero)
-                    numero = str(((pack.get("orders") or [{}])[0]).get("id") or "")
-                    envio_id = str((pack.get("shipment") or {}).get("id") or "")
+                    try:
+                        pack = self.cliente.obter_pack(numero)
+                    except Exception:  # compra de um pedido so: o numero do "pack" e o do proprio pedido
+                        pack = None
+                    if pack:
+                        numero = str(((pack.get("orders") or [{}])[0]).get("id") or "")
+                        envio_id = str((pack.get("shipment") or {}).get("id") or "")
                 pedido = self.cliente.obter_pedido(numero) if numero else {}
                 item_id = str((((pedido.get("order_items") or [{}])[0]).get("item") or {}).get("id") or "")
                 envio_id = envio_id or str((pedido.get("shipping") or {}).get("id") or "")

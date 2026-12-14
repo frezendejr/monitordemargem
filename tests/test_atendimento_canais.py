@@ -582,8 +582,17 @@ def test_ml_posvenda_guarda_a_compra_por_alguns_minutos_e_falha_nao_derruba_a_co
     coletor.coletar_mensagens(), coletor.coletar_mensagens()
     assert cli.pedidos_item == ["MLB1"]  # 2 ciclos, 1 consulta so
 
+    class SemPack(MLComPedido):  # pedido unico: /packs/{numero} da 404 e o numero e o do proprio pedido
+        def obter_pack(self, pid): raise MLApiError("404 pack_not_found")
+        def obter_pedido(self, oid):
+            assert oid == "9"
+            return super().obter_pedido(oid)
+
+    (e,) = ColetorML(SemPack(nao_lidas=cli.nao_lidas, mensagens=cli.mensagens, itens={"MLB1": "Bota"}), "c").coletar_mensagens()
+    assert e.contexto["produto"] == "Bota" and e.contexto["entrega"]["ultima_atualizacao"] == "Envio em trânsito"
+
     class Quebrado(MLComPedido):
-        def obter_pack(self, pid): raise MLApiError("500")
+        def obter_pedido(self, oid): raise MLApiError("500")
 
     (e,) = ColetorML(Quebrado(nao_lidas=cli.nao_lidas, mensagens=cli.mensagens), "c").coletar_mensagens()
     assert "produto" not in e.contexto and e.texto_cliente == "oi"
