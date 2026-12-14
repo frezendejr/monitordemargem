@@ -81,9 +81,21 @@ def preparar(repo, nomes: list[str], monitor: set[str], senha_unica: str | None,
     return acessos, avisos
 
 
+def texto_para_o_grupo(acessos: list[dict]) -> str:
+    linhas = ["Pessoal, seguem os acessos ao sistema da Amo (atendimento e monitor de margem):", ""]
+    linhas += [f"• {a['nome'].split(' ')[0]} → usuário: {a['login']} · senha provisória: {a['senha']}" for a in acessos]
+    linhas += ["", f"Atendimento: {URL_ATENDIMENTO}", f"Monitor de margem: {URL_MONITOR} (só quem recebeu acesso)", "",
+               "No primeiro acesso o sistema pede para criar a sua própria senha: entre só com o SEU usuário e troque a senha "
+               "logo, porque a provisória fica visível neste grupo. O mesmo usuário e senha valem nos dois endereços."]
+    return "\n".join(linhas)
+
+
 def escrever_arquivo(caminho: str, acessos: list[dict]) -> None:
     linhas = ["ACESSOS DE PRIMEIRO USO - confidencial. Apague este arquivo depois de enviar.",
               "Cada pessoa cria a propria senha ao entrar pela primeira vez.", ""]
+    if len(acessos) > 1:
+        linhas += ["=" * 60, "MENSAGEM UNICA PARA O GRUPO (copie e cole)", "-" * 60, texto_para_o_grupo(acessos), "",
+                   "(Se preferir, mande a mensagem individual de cada pessoa, abaixo: assim ninguem ve a senha dos outros.)", ""]
     for a in acessos:
         linhas += ["=" * 60, f"{a['nome']}   (usuario: {a['login']}  |  senha provisoria: {a['senha']})",
                    "Monitor de margem: " + ("sim" if a["monitor"] else "nao"), "-" * 60,

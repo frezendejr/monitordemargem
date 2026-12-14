@@ -191,3 +191,18 @@ def test_tela_obrigatoria_de_primeiro_acesso_bloqueia_ate_criar_a_senha(tmp_path
     at.button[0].click().run()
     assert any("CONTEUDO LIBERADO" in m.value for m in at.markdown)
     assert repo.obter_usuario("carlos")["trocar_senha"] is False
+
+
+def test_arquivo_de_acessos_traz_mensagem_unica_do_grupo_e_as_individuais(tmp_path):
+    from gerar_acessos_iniciais import escrever_arquivo, texto_para_o_grupo
+
+    acessos = [{"nome": "Carlos", "login": "carlos", "senha": "aaaa-bbbb-cccc", "novo": True, "monitor": False},
+               {"nome": "Ana Lima", "login": "ana", "senha": "dddd-eeee-ffff", "novo": False, "monitor": True}]
+    grupo = texto_para_o_grupo(acessos)
+    assert "carlos" in grupo and "aaaa-bbbb-cccc" in grupo and "dddd-eeee-ffff" in grupo and "Ana →" in grupo
+    arq = tmp_path / "a.txt"
+    escrever_arquivo(str(arq), acessos)
+    conteudo = arq.read_text(encoding="utf-8")
+    assert "MENSAGEM UNICA PARA O GRUPO" in conteudo and conteudo.count("Senha provisória:") == 2
+    escrever_arquivo(str(arq), acessos[:1])
+    assert "MENSAGEM UNICA PARA O GRUPO" not in arq.read_text(encoding="utf-8")  # uma pessoa so: sem bloco de grupo
