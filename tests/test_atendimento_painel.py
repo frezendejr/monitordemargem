@@ -562,3 +562,15 @@ def test_aba_usuarios_cria_com_exigir_troca_e_senha_nova_do_admin_remarca_ou_lim
     assert repo.obter_usuario("carlos")["trocar_senha"] is False
     salvar_usuario(repo, admin, "ana", "Ana", "senha-da-ana-123", None, True, False, False)  # sem pedir: nao grava o campo
     assert "trocar_senha" not in repo.obter_usuario("ana")
+
+
+def test_tela_mostra_indicadores_de_pizza_na_fila_e_a_aba_automaticas(app):
+    app.text_input[0].set_value("maria")
+    app.text_input[1].set_value("senha-boa-123")
+    app.button[0].click()
+    app.run()
+    assert [e.label for e in app.expander][:1] == ["📊 Indicadores"]
+    assert any(e.type in ("arrow_vega_lite_chart", "vega_lite_chart") for e in app.main)  # a fila do teste tem 1 pendente: ha ao menos a pizza de pendencias
+    assert "Automáticas" in [o for r in app.radio for o in r.options]
+    app.radio[0].set_value("Automáticas").run()
+    assert any("Nenhuma resposta automática" in e.value for e in app.info)

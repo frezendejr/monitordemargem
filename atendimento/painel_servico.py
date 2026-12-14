@@ -134,6 +134,31 @@ def historico(repo, usuario: dict | None, limite: int = 100) -> list[dict]:
     return repo.listar_mensagens(["enviada", "enviada_auto", "descartada", "aprovada"], limite, recentes=True)
 
 
+def indicadores(repo, usuario: dict | None, periodo_pendencias: str = "hoje") -> dict:
+    """Autonomia do agente (hoje, 7 e 30 dias) e pendencias da fila; ver atendimento/metricas.py."""
+    from atendimento import metricas
+
+    exigir_login(usuario)
+    if periodo_pendencias not in metricas.PERIODOS:
+        periodo_pendencias = "hoje"
+    linhas = repo.resumo_mensagens(desde=metricas.inicio_do_periodo("30d"))
+    return metricas.calcular(linhas, repo.contar_abertas(), periodo_pendencias)
+
+
+def respostas_automaticas(repo, usuario: dict | None, periodo: str = "7d", canal: str | None = None, limite: int = 300) -> list[dict]:
+    """Respostas que o robo enviou sozinho (mais novas primeiro). periodo: hoje, 7d, 30d ou 'tudo'."""
+    from atendimento import metricas
+
+    exigir_login(usuario)
+    itens = repo.listar_mensagens("enviada_auto", 1000, recentes=True)
+    if canal:
+        itens = [m for m in itens if m["canal"] == canal]
+    if periodo in metricas.PERIODOS:
+        inicio = metricas.inicio_do_periodo(periodo)
+        itens = [m for m in itens if (metricas.quando(m.get("criado_em")) or inicio) >= inicio]
+    return itens[:limite]
+
+
 def fila(repo, usuario: dict | None) -> list[dict]:
     from atendimento.fila import listar_fila
 

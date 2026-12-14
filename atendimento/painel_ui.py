@@ -93,10 +93,88 @@ def _tela_login(repo) -> None:
     st.rerun()
 
 
+_COR_AUTO, _COR_HUMANO, _COR_PENDENTE = "#2ecc71", "#f5a623", "#e5534b"
+
+
+def _pizza(fatias: list[tuple[str, int, str]], altura: int = 190) -> None:
+    """Grafico de pizza (rosca). fatias = (rotulo, valor, cor)."""
+    import altair as alt
+    import pandas as pd
+
+    df = pd.DataFrame(fatias, columns=["rotulo", "valor", "cor"])
+    grafico = (
+        alt.Chart(df).mark_arc(innerRadius=40, outerRadius=78)
+        .encode(
+            theta=alt.Theta("valor:Q", stack=True),
+            color=alt.Color("rotulo:N", scale=alt.Scale(domain=list(df["rotulo"]), range=list(df["cor"])),
+                            legend=alt.Legend(orient="bottom", title=None, labelFontSize=11, columns=1)),
+            tooltip=[alt.Tooltip("rotulo:N", title=""), alt.Tooltip("valor:Q", title="Mensagens")],
+        )
+        .properties(height=altura)
+    )
+    st.altair_chart(grafico, use_container_width=True)
+
+
+def _pct(valor: float | None) -> str:
+    return "—" if valor is None else f"{valor * 100:.0f}%".replace(".", ",")
+
+
+def _indicadores_em_cache(repo, usuario: dict, periodo: str) -> dict:
+    guardado = st.session_state.get("_indicadores")
+    agora = datetime.now(timezone.utc).timestamp()
+    if guardado and guardado[0] == periodo and agora - guardado[1] < 60:
+        return guardado[2]
+    dados = servico.indicadores(repo, usuario, periodo)
+    st.session_state["_indicadores"] = (periodo, agora, dados)
+    return dados
+
+
+def _indicadores(repo, usuario: dict) -> None:
+    from atendimento import metricas
+
+    with st.expander("📊 Indicadores", expanded=True):
+        periodo = st.session_state.get("ind_periodo", "hoje")
+        try:
+            dados = _indicadores_em_cache(repo, usuario, periodo)
+        except Exception as exc:  # um problema ao calcular nao pode esconder a fila
+            st.warning(f"Não consegui calcular os indicadores agora: {exc}")
+            return
+        st.markdown("**Respondido sozinho pelo agente** (meta: 100%)")
+        colunas = st.columns(3)
+        for col, a in zip(colunas, dados["autonomia"]):
+            with col:
+                st.caption(a["rotulo"])
+                st.markdown(f"<div style='font-size:1.7rem;font-weight:700;line-height:1.1'>{_pct(a['pct'])}</div>",
+                            unsafe_allow_html=True)
+                if a["total"]:
+                    _pizza([("Sozinho", a["auto"], _COR_AUTO), ("Com gente", a["humano"], _COR_HUMANO)])
+                    st.caption(f"{a['auto']} de {a['total']} mensagens")
+                else:
+                    st.caption("Sem mensagens no período.")
+        st.caption("Não conta mensagens descartadas. Pendentes contam como “com gente”.")
+        st.divider()
+        st.markdown("**Pendências para zerar** (meta: 0%)")
+        esq, dir_ = st.columns(2)
+        pend = dados["pendencias"]
+        with esq:
+            if pend["abertas"] + pend["resolvidas"]:
+                _pizza([("Pendentes", pend["abertas"], _COR_PENDENTE), ("Resolvidas", pend["resolvidas"], _COR_AUTO)])
+            else:
+                st.success("Nada pendente nem resolvido no período.")
+        with dir_:
+            st.markdown(f"<div style='font-size:1.7rem;font-weight:700;line-height:1.1'>{_pct(pend['pct'])}</div>",
+                        unsafe_allow_html=True)
+            st.caption("pendentes")
+            st.write(f"**{pend['abertas']}** na fila · **{pend['resolvidas']}** resolvidas")
+            st.radio("Resolvidas em", list(metricas.PERIODOS), format_func=metricas.PERIODOS.get, key="ind_periodo",
+                     horizontal=False)
+
+
 def _fila(repo, usuario: dict, config: Config) -> None:
     aviso = st.session_state.pop("aviso_painel", None)
     if aviso:
         st.success(aviso)
+    _indicadores(repo, usuario)
     itens = servico.fila(repo, usuario)
     if not itens:
         st.success("Nada na fila. Tudo respondido.")
@@ -291,6 +369,43 @@ def _usuarios(repo, usuario: dict) -> None:
             st.rerun()
 
 
+def _data_br(valor) -> str:
+    from atendimento.metricas import quando
+    from atendimento.prazo import FUSO_BRASILIA
+
+    dt = quando(valor)
+    return dt.astimezone(FUSO_BRASILIA).strftime("%d/%m %H:%M") if dt else "—"
+
+
+def _automaticas(repo, usuario: dict) -> None:
+    from atendimento import metricas
+
+    st.caption("Respostas que o agente enviou sozinho, sem ninguém revisar. Confira se estão boas: "
+               "se alguma estiver errada, ensine o certo na aba Ensinar.")
+    c1, c2 = st.columns(2)
+    periodo = c1.selectbox("Período", ["hoje", "7d", "30d", "tudo"], index=1,
+                           format_func=lambda p: metricas.PERIODOS.get(p, "Tudo"), key="auto_periodo")
+    canal = c2.selectbox("Canal", [None, "shopee", "ml_pergunta", "ml_mensagem"],
+                         format_func=lambda c: "Todos" if c is None else NOME_CANAL[c], key="auto_canal")
+    itens = servico.respostas_automaticas(repo, usuario, periodo, canal)
+    if not itens:
+        st.info("Nenhuma resposta automática neste período.")
+        return
+    st.write(f"**{len(itens)}** resposta(s) automática(s).")
+    for m in itens:
+        categoria = _rotulo_categoria(m.get("categoria") or "-")
+        with st.expander(f"{_data_br(m.get('criado_em'))} · {NOME_CANAL.get(m['canal'], m['canal'])} · {categoria}"):
+            ctx = m.get("contexto") or {}
+            if ctx.get("produto"):
+                st.caption(f"Produto: {ctx['produto']}" + (f" · [ver anúncio]({ctx['link']})" if ctx.get("link") else ""))
+            st.markdown("**Cliente:**")
+            st.info(m["texto_cliente"])
+            st.markdown("**Resposta enviada pelo agente:**")
+            st.success(m.get("resposta_final") or "")
+            if m.get("confianca") is not None:
+                st.caption(f"Confiança do agente: {float(m['confianca']):.0%}")
+
+
 def _historico(repo, usuario: dict) -> None:
     itens = servico.historico(repo, usuario, limite=50)
     if not itens:
@@ -336,10 +451,12 @@ def renderizar(repo, config: Config | None = None) -> None:
         st.rerun()
     if segredo:
         minha_conta.caixa_trocar_senha(st, repo, usuario, segredo)
-    telas = ["Fila", "Ensinar", "Treino", "Histórico"] + (["Usuários"] if e_admin(usuario) else [])
+    telas = ["Fila", "Automáticas", "Ensinar", "Treino", "Histórico"] + (["Usuários"] if e_admin(usuario) else [])
     tela = st.radio("Tela", telas, horizontal=True, label_visibility="collapsed")
     if tela == "Fila":
         _fila(repo, usuario, config)
+    elif tela == "Automáticas":
+        _automaticas(repo, usuario)
     elif tela == "Ensinar":
         _ensinar(repo, usuario)
     elif tela == "Usuários":

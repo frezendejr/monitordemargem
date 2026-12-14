@@ -37,6 +37,8 @@ class Repositorio(Protocol):
     def listar_mensagens(self, status: str | list[str] | None = None, limite: int = 100, recentes: bool = False) -> list[dict]: ...
     def atualizar_mensagem(self, id_: int, **campos) -> None: ...
     def remover_mensagem_aberta(self, id_: int) -> None: ...
+    def resumo_mensagens(self, desde=None) -> list[dict]: ...
+    def contar_abertas(self) -> int: ...
     def listar_notas_produto(self, item_id: str) -> list[dict]: ...
     def salvar_nota_produto(self, item_id: str, nota: str, autor: str) -> None: ...
     def listar_exemplos(self, categoria: str, canal: str, limite: int = 4) -> list[dict]: ...
@@ -62,6 +64,7 @@ def _validar_modo(categoria: str, modo: str) -> None:
         raise ValueError('A categoria "outro" sempre revisa e nunca pode ser promovida')
 
 
+_CAMPOS_RESUMO = ("status", "canal", "categoria", "criado_em", "resolvido_em")
 CAMPOS_ACESSO = ("acesso_atendimento", "acesso_monitor", "admin", "trocar_senha")
 CAMPOS_EDITAVEIS = CAMPOS_ACESSO + ("ativo", "nome", "telefone", "avisar", "senha_hash")
 
@@ -145,6 +148,16 @@ class RepoMemoria:
         itens = [m for m in self.mensagens.values() if aceitos is None or m["status"] in aceitos]
         itens.sort(key=lambda m: m["id"], reverse=recentes)
         return [dict(m) for m in itens[:limite]]
+
+    def resumo_mensagens(self, desde=None) -> list[dict]:
+        """status/canal/categoria/datas das mensagens criadas a partir de `desde` (datetime UTC), sem os textos."""
+        from atendimento.metricas import quando
+
+        return [{k: m.get(k) for k in _CAMPOS_RESUMO} for m in self.mensagens.values()
+                if desde is None or ((quando(m.get("criado_em")) or desde) >= desde)]
+
+    def contar_abertas(self) -> int:
+        return sum(1 for m in self.mensagens.values() if m["status"] in ("pendente", "erro", "aprovada"))
 
     def remover_mensagem_aberta(self, id_: int) -> None:
         m = self.mensagens.get(id_)
@@ -274,6 +287,21 @@ class RepoSupabase:
         elif status:
             params["status"] = f"in.({','.join(status)})"
         return self._get("atendimento_mensagens", params)
+
+    def resumo_mensagens(self, desde=None) -> list[dict]:
+        base = {"select": ",".join(_CAMPOS_RESUMO), "order": "id.asc"}
+        if desde is not None:
+            base["criado_em"] = "gte." + desde.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        linhas: list[dict] = []
+        for offset in range(0, 100_000, 1000):  # o Supabase devolve no maximo 1000 por vez
+            bloco = self._get("atendimento_mensagens", {**base, "limit": 1000, "offset": offset})
+            linhas += bloco
+            if len(bloco) < 1000:
+                break
+        return linhas
+
+    def contar_abertas(self) -> int:
+        return len(self._get("atendimento_mensagens", {"select": "id", "status": "in.(pendente,erro,aprovada)", "limit": 10000}))
 
     def remover_mensagem_aberta(self, id_: int) -> None:
         """Apaga uma mensagem ainda nao resolvida (o robo a recoleta e refaz o rascunho). KeyError se nao existir ou ja resolvida."""
