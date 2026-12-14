@@ -39,6 +39,8 @@ class Repositorio(Protocol):
     def remover_mensagem_aberta(self, id_: int) -> None: ...
     def resumo_mensagens(self, desde=None) -> list[dict]: ...
     def contar_abertas(self) -> int: ...
+    def obter_saude(self) -> list[dict]: ...
+    def salvar_saude(self, registro: dict) -> None: ...
     def listar_notas_produto(self, item_id: str) -> list[dict]: ...
     def salvar_nota_produto(self, item_id: str, nota: str, autor: str) -> None: ...
     def listar_exemplos(self, categoria: str, canal: str, limite: int = 4) -> list[dict]: ...
@@ -158,6 +160,14 @@ class RepoMemoria:
 
     def contar_abertas(self) -> int:
         return sum(1 for m in self.mensagens.values() if m["status"] in ("pendente", "erro", "aprovada"))
+
+    def obter_saude(self) -> list[dict]:
+        return [dict(r) for r in getattr(self, "saude", {}).values()]
+
+    def salvar_saude(self, registro: dict) -> None:
+        if not hasattr(self, "saude"):
+            self.saude = {}
+        self.saude[(registro["marketplace"], registro["conta"])] = dict(registro)
 
     def remover_mensagem_aberta(self, id_: int) -> None:
         m = self.mensagens.get(id_)
@@ -302,6 +312,16 @@ class RepoSupabase:
 
     def contar_abertas(self) -> int:
         return len(self._get("atendimento_mensagens", {"select": "id", "status": "in.(pendente,erro,aprovada)", "limit": 10000}))
+
+    def obter_saude(self) -> list[dict]:
+        return self._get("margin_monitor_saude_contas", {"select": "*", "limit": 100})
+
+    def salvar_saude(self, registro: dict) -> None:
+        r = self.http.post(
+            f"{self.url}/rest/v1/margin_monitor_saude_contas?on_conflict=marketplace,conta",
+            json=registro, headers=self._h("resolution=merge-duplicates"), timeout=20,
+        )
+        r.raise_for_status()
 
     def remover_mensagem_aberta(self, id_: int) -> None:
         """Apaga uma mensagem ainda nao resolvida (o robo a recoleta e refaz o rascunho). KeyError se nao existir ou ja resolvida."""

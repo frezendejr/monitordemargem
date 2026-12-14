@@ -77,11 +77,17 @@ class NotificadorWhatsApp:
     def avisar(self, pendentes: list[dict]) -> None:
         """Manda para cada funcionario ativo com aviso ligado. Basta UM envio ter dado certo para
         considerar avisado (evita repetir para quem ja recebeu); se todos falharem, levanta."""
+        self._entregar(montar_texto(pendentes, self.link))
+
+    def avisar_texto(self, texto: str) -> None:
+        """Mesmo envio, com texto livre (ex.: saude das contas). Nunca leva dado de cliente."""
+        self._entregar(texto)
+
+    def _entregar(self, texto: str) -> None:
         destinos = [u for u in self.repo.listar_usuarios() if u.get("avisar") and u.get("telefone")]
         if not destinos:
             raise SemDestinatario("Nenhum funcionario com telefone e aviso ligado (ver criar_usuario_atendimento.py)")
         enviar = self._enviar or _enviador_padrao(self._provider or provider_padrao())
-        texto = montar_texto(pendentes, self.link)
         enviados, falhas = 0, []
         for u in destinos:
             try:

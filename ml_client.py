@@ -234,6 +234,10 @@ class MLClient:
             raise MLApiError(f"{metodo} {caminho} falhou: {resp.status_code} {resp.text}")
         return resp.json() if resp.content else {}
 
+    def obter_reputacao(self) -> dict:
+        """GET /users/{id}: o campo seller_reputation traz a cor (level_id) e as taxas dos ultimos 60 dias."""
+        return self._requisitar("GET", f"/users/{self.obter_seller_id()}")
+
     def obter_seller_id(self) -> int:
         """ID do vendedor desta conta (/users/me), guardado em memoria."""
         if getattr(self, "_seller_id", None) is None:

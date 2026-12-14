@@ -381,6 +381,10 @@ class ShopeeClient:
             },
         )
 
+    def obter_desempenho_loja(self) -> dict:
+        """/api/v2/account_health/get_shop_performance: metric_list (atual e meta de cada indicador) e overall_performance."""
+        return self._get("/api/v2/account_health/get_shop_performance", {}).get("response") or {}
+
     def obter_anuncio_basico(self, item_id: str | int) -> dict:
         """/api/v2/product/get_item_base_info de UM anuncio (nome, imagens). {} se a Shopee nao devolver."""
         resp = self._get("/api/v2/product/get_item_base_info", {"item_id_list": str(item_id)})

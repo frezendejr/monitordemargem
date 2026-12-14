@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import signal
 import threading
 import time
@@ -25,6 +26,21 @@ from atendimento.repositorio import RepoSupabase
 from atendimento.seeds import carregar_seeds
 
 logger = logging.getLogger("atendimento.agente")
+
+SAUDE_INTERVALO_S = int(os.environ.get("SAUDE_INTERVALO_MIN", "30") or 30) * 60
+
+
+def conferir_saude(config: Config, repo, notificador) -> None:
+    """Retrato da saude das contas (reputacao do ML, Vendedor Indicado da Shopee). Falha aqui nunca para o atendimento."""
+    from atendimento import saude
+
+    try:
+        r = saude.executar(config, repo, notificador)
+        logger.info("Saude das contas: %d conta(s), %d aviso(s)%s", r["contas"], len(r["avisos"]), " (enviado)" if r["enviado"] else "")
+        for erro in r["erros"]:
+            logger.warning("Saude das contas: %s", erro)
+    except Exception as exc:
+        logger.warning("Saude das contas falhou (a tabela margin_monitor_saude_contas existe? rode supabase_schema_saude_contas.sql): %s", exc)
 
 
 def montar(config: Config, notificador=None):
@@ -58,8 +74,12 @@ def main(argv: list[str] | None = None) -> None:
 
     logger.info("Agente iniciado (modelo=%s, intervalo=%ss, shopee=%s, ml=%s)",
                 config.modelo, config.intervalo_segundos, config.shopee_ativo, config.ml_ativo)
+    ultima_saude = float("-inf")
     while not parar.is_set():
         inicio = time.monotonic()
+        if inicio - ultima_saude >= SAUDE_INTERVALO_S and not args.uma_vez:
+            ultima_saude = inicio
+            conferir_saude(config, repo, notificador)
         try:
             resumo = executar_ciclo(config, repo, canais, cerebro, notificador)
             logger.info("Ciclo: %s", resumo.linha())

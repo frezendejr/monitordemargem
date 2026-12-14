@@ -256,6 +256,75 @@ def _renderizar_aba_pausados(df: pd.DataFrame) -> None:
         )
 
 
+def carregar_saude_contas() -> list[dict]:
+    """Retrato mais recente da saude de cada conta (ver atendimento/saude.py e supabase_schema_saude_contas.sql)."""
+    url = _config("SUPABASE_URL").rstrip("/")
+    key = _config("SUPABASE_ANON_KEY")
+    resp = requests.get(
+        f"{url}/rest/v1/margin_monitor_saude_contas",
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+        params={"select": "*", "order": "marketplace.asc,conta.asc", "limit": 100},
+        timeout=30,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+_SITUACAO_SAUDE = {"ok": ("🟢", "Tudo certo"), "atencao": ("🟠", "Atenção"), "falhou": ("🔴", "Em risco"), "sem_dados": ("⚪", "Sem dados")}
+
+
+def _renderizar_aba_saude(contas: list[dict]) -> None:
+    from atendimento.saude import nome_da_conta
+
+    if not contas:
+        st.info("Ainda não há dados de saúde das contas. O robô de atendimento coleta a cada 30 minutos; se a tabela ainda não foi "
+                "criada, rode `supabase_schema_saude_contas.sql` no SQL Editor do Supabase.")
+        return
+    contas = sorted(contas, key=lambda c: (c["marketplace"], c["conta"]))
+    atualizado = max(pd.to_datetime(c["atualizado_em"], utc=True) for c in contas)
+    idade_h = (pd.Timestamp.now(tz="UTC") - atualizado).total_seconds() / 3600
+    st.caption(f"Atualizado às {(atualizado - pd.Timedelta(hours=3)).strftime('%d/%m %H:%M')} (horário de Brasília), a cada 30 minutos.")
+    if idade_h > 2:
+        st.warning(f"Os dados estão desatualizados há {idade_h:.0f} h. Confira se o robô de atendimento está rodando na VM.")
+    por_situacao = {k: sum(1 for c in contas if c["nivel"] == k) for k in _SITUACAO_SAUDE}
+    colunas = st.columns(4)
+    for col, (chave, (emoji, texto)) in zip(colunas, _SITUACAO_SAUDE.items()):
+        if chave != "sem_dados" or por_situacao[chave]:
+            col.metric(f"{emoji} {texto}", f"{por_situacao[chave]} de {len(contas)}")
+    for marketplace, titulo, meta in (
+        ("mercado_livre", "Mercado Livre — reputação (a meta é ficar sempre VERDE)", ""),
+        ("shopee", "Shopee — manutenção do Vendedor Indicado", ""),
+    ):
+        grupo = [c for c in contas if c["marketplace"] == marketplace]
+        if not grupo:
+            continue
+        st.markdown(f"### {titulo}")
+        for c in grupo:
+            emoji, texto = _SITUACAO_SAUDE.get(c["nivel"], ("⚪", c["nivel"]))
+            with st.container(border=True):
+                st.markdown(f"**{emoji} {nome_da_conta(c['marketplace'], c['conta'])}** · {texto}")
+                if c.get("reputacao"):
+                    st.caption(c["reputacao"])
+                if c.get("resumo"):
+                    (st.error if c["nivel"] == "falhou" else st.warning if c["nivel"] == "atencao" else st.success)(c["resumo"])
+                metricas = c.get("metricas") or []
+                if metricas:
+                    tabela = pd.DataFrame([{
+                        "Grupo": m["grupo"], "Indicador": m["nome"], "Atual": m["texto_valor"], "Meta": m["meta_texto"],
+                        "Situação": " ".join(_SITUACAO_SAUDE.get(m["situacao"], ("⚪", ""))),
+                    } for m in metricas])
+                    for nome_grupo, parte in tabela.groupby("Grupo", sort=False):
+                        with st.expander(nome_grupo, expanded=nome_grupo != "Desempenho da loja"):
+                            st.dataframe(parte.drop(columns=["Grupo"]), hide_index=True, use_container_width=True)
+    st.caption(
+        "Mercado Livre: limites do painel de Reputação (reclamações 2%, cancelamentos 1,5%, atrasos 10%, últimos 60 dias); "
+        "🟠 a partir de 40% do limite, como o próprio ML avisa. A cor vem direto do ML. Mediações não aparecem na API. "
+        "Shopee: a API não informa o status do programa Vendedor Indicado; acompanhamos os indicadores que ele cobra e que a API fornece "
+        "(anúncios falsificados excluídos, taxa de resposta do chat, avaliação da loja). A Shopee atualiza o programa uma vez por semana: "
+        "o painel dela é a palavra final."
+    )
+
+
 META_TACOS_ADS = 10.0
 META_ROAS_ADS = 5.0
 
@@ -1473,8 +1542,8 @@ if pedidos_f.empty:
 # Abas
 # ----------------------------------------------------------------------
 
-aba_visao, aba_metas, aba_produtos, aba_custos, aba_vendas, aba_ads_ml, aba_ads_shopee, aba_pausados, aba_precos = st.tabs(
-    ["📈 Visão geral", "📅 Metas diárias", "📦 Produtos", "⚠️ Custos pendentes", "🧾 Vendas",
+aba_visao, aba_saude, aba_metas, aba_produtos, aba_custos, aba_vendas, aba_ads_ml, aba_ads_shopee, aba_pausados, aba_precos = st.tabs(
+    ["📈 Visão geral", "🩺 Saúde das contas", "📅 Metas diárias", "📦 Produtos", "⚠️ Custos pendentes", "🧾 Vendas",
      "📢 Ads Mercado Livre", "📢 Ads Shopee", "⏸️ Anúncios pausados", "🧮 Calculadora de preços"]
 )
 
@@ -2344,6 +2413,16 @@ with aba_ads_shopee:
         st.info("Sem dados ainda - o job diário (ads_monitor_job.py) ainda não rodou.")
     else:
         _renderizar_aba_ads(ads_campanhas, "shopee")
+
+with aba_saude:
+    st.subheader("🩺 Saúde das contas")
+    try:
+        _renderizar_aba_saude(carregar_saude_contas())
+    except Exception as e:
+        st.warning(
+            f"Não foi possível ler a saúde das contas: {e}. Se a tabela ainda não existe, rode "
+            "`supabase_schema_saude_contas.sql` no SQL Editor do Supabase."
+        )
 
 with aba_pausados:
     st.subheader("⏸️ Anúncios pausados por marketplace")
