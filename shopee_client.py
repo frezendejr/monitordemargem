@@ -381,15 +381,6 @@ class ShopeeClient:
             },
         )
 
-    def obter_pedidos_detalhados(self, order_sns: list[str]) -> list[dict]:
-        """/api/v2/order/get_order_detail de ate 50 pedidos: comprador, status, itens e data de criacao."""
-        resp = self._get(
-            "/api/v2/order/get_order_detail",
-            {"order_sn_list": ",".join(order_sns[:50]),
-             "response_optional_fields": "buyer_user_id,order_status,item_list,create_time"},
-        )
-        return (resp.get("response") or {}).get("order_list") or []
-
     def obter_anuncio_basico(self, item_id: str | int) -> dict:
         """/api/v2/product/get_item_base_info de UM anuncio (nome, imagens). {} se a Shopee nao devolver."""
         resp = self._get("/api/v2/product/get_item_base_info", {"item_id_list": str(item_id)})
