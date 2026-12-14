@@ -25,7 +25,7 @@ import requests
 import streamlit as st
 from dotenv import load_dotenv
 
-from minibike_controle import FUSO_BRASILIA, calcular_controle
+from minibike_controle import FUSO_BRASILIA, calcular_controle, resumo_controle
 from precificacao import (
     MARKETPLACES,
     Entrada,
@@ -390,6 +390,7 @@ def _renderizar_controle_minibike(itens_todos: pd.DataFrame) -> None:
     """Unidades/margem do minibike por marketplace + dias de estoque. Independe
     dos filtros de periodo/canal da barra lateral (e controle de lancamento,
     acompanha desde a liberacao)."""
+    espaco_resumo = st.container()  # resumo ANTES do controle; preenchido abaixo, depois do calculo
     st.subheader("🚴 Controle — Minibike")
     with st.expander("⚙️ Parâmetros (estoque recebido, liberação pra venda e meta)"):
         c1, c2, c3, c4 = st.columns(4)
@@ -403,6 +404,11 @@ def _renderizar_controle_minibike(itens_todos: pd.DataFrame) -> None:
     if r.unidades == 0:
         st.info("Nenhuma venda do minibike desde a liberação.")
         return
+
+    with espaco_resumo.container(border=True):
+        st.markdown("**📋 Resumo do minibike**")
+        for linha in resumo_controle(r, meta, datetime.now(FUSO_BRASILIA)):
+            st.markdown(linha)
 
     margem_total = float(r.por_canal.loc[r.por_canal["canal"] == "TOTAL", "margem"].iloc[0])
     k1, k2, k3, k4, k5, k6 = st.columns(6)
