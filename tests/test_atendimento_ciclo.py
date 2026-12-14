@@ -1,3 +1,5 @@
+import types
+
 import pytest
 
 from atendimento.canais.base import Coleta, Entrada, ErroEnvio
@@ -492,3 +494,48 @@ def test_resposta_padrao_passa_nas_checagens_de_codigo_e_cabe_nos_limites():
     for canal in CANAIS_COM_RESPOSTA_PADRAO:
         assert checagens.checar(RESPOSTA, canal) == [] and len(RESPOSTA) <= LIMITE_CARACTERES[canal]
     assert "sem_conteudo" not in CATEGORIAS_DO_MODELO
+
+
+# ================================================================= conversa com varias mensagens
+
+def _aberta(repo, ref, ult, status="pendente", canal="shopee", conta="s"):
+    i = repo.inserir_mensagem({"canal": canal, "conta": conta, "ref_externa": ref, "ultima_msg_id": ult, "destinatario": "d",
+                               "texto_cliente": f"msg {ult}", "status": status})
+    return i
+
+
+def test_limpeza_deixa_so_a_mensagem_mais_nova_de_cada_conversa():
+    from atendimento.canais.base import Coleta
+    from atendimento.ciclo import limpar_fila
+
+    repo = RepoMemoria()
+    ids = [_aberta(repo, "conv1", f"m{n}") for n in range(3)]
+    outra = _aberta(repo, "conv2", "x1")
+    perg_a, perg_b = (_aberta(repo, q, q, canal="ml_pergunta", conta="c") for q in ("q1", "q2"))
+    n = limpar_fila(repo, cfg(), Coleta(entradas=[types.SimpleNamespace(canal="ml_pergunta", conta="c", ref_externa=q) for q in ("q1", "q2")], erros=[]))
+    assert n == 2
+    estado = {i: repo.obter_mensagem(i)["status"] for i in ids + [outra, perg_a, perg_b]}
+    assert estado == {ids[0]: "descartada", ids[1]: "descartada", ids[2]: "pendente", outra: "pendente", perg_a: "pendente", perg_b: "pendente"}
+    assert repo.obter_mensagem(ids[0])["contexto"]["agente"]["descartado_por"] == "(substituida_por_mensagem_mais_nova)"
+
+
+def test_limpeza_tambem_tira_a_antiga_quando_a_mais_nova_ja_foi_respondida_e_nao_mexe_na_aprovada():
+    from atendimento.canais.base import Coleta
+    from atendimento.ciclo import limpar_fila
+
+    repo = RepoMemoria()
+    velha = _aberta(repo, "conv1", "m1")
+    nova = _aberta(repo, "conv1", "m2", status="enviada")
+    aprovada = _aberta(repo, "conv2", "a1", status="aprovada")
+    _aberta(repo, "conv2", "a2")
+    limpar_fila(repo, cfg(), Coleta(entradas=[], erros=[]))
+    assert repo.obter_mensagem(velha)["status"] == "descartada" and repo.obter_mensagem(nova)["status"] == "enviada"
+    assert repo.obter_mensagem(aprovada)["status"] == "aprovada"  # ja aprovada: o envio segue
+
+
+def test_fila_mostra_uma_entrada_por_conversa():
+    repo = RepoMemoria()
+    for n in range(3):
+        _aberta(repo, "conv1", f"m{n}")
+    _aberta(repo, "conv2", "x")
+    assert sorted(m["ultima_msg_id"] for m in listar_fila(repo)) == ["m2", "x"]

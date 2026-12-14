@@ -504,3 +504,86 @@ def test_para_iso_utc_aceita_fracao_de_segundo_de_9_digitos_do_ml_e_fracoes_curt
     assert para_iso_utc("2026-07-21T22:30:54.80678102-04:00") == "2026-07-22T02:30:54.806781+00:00"
     assert para_iso_utc("2026-12-12T15:30:11.5Z") == "2026-12-12T15:30:11.500000+00:00"
     assert para_iso_utc("2026-12-12T15:30:11.000-04:00") == "2026-12-12T19:30:11+00:00"
+
+
+# ===================================================================== produto, foto e rastreio
+
+def test_shopee_cartao_de_rastreio_traz_foto_e_entrega_para_o_agente():
+    cartao = _sm("5", 99, tipo="logistics_card", ts=0, common_info={"item_image": ["br-1-abc,br-1-def"]},
+                 logistic_tracking_info={"latest_tracking_info": "Pedido em trânsito para CURITIBA/PR",
+                                         "latest_tracking_time": 1767225600, "estimate_delivery_time": 1767571200})
+    e = montar_entrada("s", CONV, [cartao, _sm("6", 4242, "cadê meu pedido?")])
+    assert e.contexto["foto"] == "https://down-br.img.susercontent.com/file/br-1-abc"
+    assert e.contexto["entrega"] == {"ultima_atualizacao": "Pedido em trânsito para CURITIBA/PR", "em": "31/12/2025", "previsao": "04/01/2026"}
+    assert "logistics" not in e.texto_cliente and e.texto_cliente == "cadê meu pedido?"
+
+
+def test_shopee_cartao_de_produto_e_pedido_viram_item_e_pedido():
+    c = montar_entrada("s", CONV, [_sm("1", 4242, tipo="item", item_id=55, shop_id=9), _sm("2", 4242, tipo="order", order_sn="SN1"),
+                                   _sm("3", 4242, "oi")])
+    assert (c.contexto["item_id"], c.contexto["shop_id"], c.contexto["order_sn"]) == ("55", "9", "SN1")
+
+
+class ShopeeComProdutos:
+    def __init__(self, convs, mensagens, anuncios=None, pedidos=None):
+        self.convs, self.msgs, self.anuncios, self.pedidos, self.consultas = convs, mensagens, anuncios or {}, pedidos or {}, []
+
+    def listar_conversas_nao_lidas(self): return self.convs
+    def obter_mensagens_conversa(self, cid): return self.msgs[cid]
+    def obter_anuncio_basico(self, item_id):
+        self.consultas.append(item_id)
+        if item_id not in self.anuncios: raise ShopeeApiError("nao achei")
+        return self.anuncios[item_id]
+    def obter_detalhe_pedido(self, sn): return {"response": {"order_list": [{"item_list": self.pedidos.get(sn, [])}]}}
+
+
+def test_shopee_coletor_completa_produto_foto_e_link_do_anuncio_e_guarda_na_memoria():
+    from atendimento.canais.shopee import ColetorShopee
+
+    cli = ShopeeComProdutos([{"conversation_id": 1, "to_id": 7}, {"conversation_id": 2, "to_id": 8}],
+                            {"1": [_sm("1", 7, tipo="item", item_id=55, shop_id=9), _sm("2", 7, "tem 36?")],
+                             "2": [_sm("3", 8, tipo="order", order_sn="SN1"), _sm("4", 8, "tem 37?")]},
+                            anuncios={"55": {"item_name": "Bota Dakota", "image": {"image_url_list": ["br-9-x"]}}},
+                            pedidos={"SN1": [{"item_id": 55}]})
+    e1, e2 = ColetorShopee(cli, "shopee_1").coletar()
+    assert e1.contexto["produto"] == "Bota Dakota" and e1.contexto["foto"].endswith("/br-9-x")
+    assert e1.contexto["link"] == "https://shopee.com.br/product/9/55" and e1.contexto["item_id"] == "55"
+    assert e2.contexto["produto"] == "Bota Dakota" and "order_sn" not in e2.contexto and "shop_id" not in e2.contexto
+    assert cli.consultas == ["55"]  # o mesmo anuncio nao e buscado de novo
+
+
+def test_shopee_coletor_sem_o_anuncio_ainda_coleta_a_mensagem():
+    from atendimento.canais.shopee import ColetorShopee
+
+    cli = ShopeeComProdutos([{"conversation_id": 1, "to_id": 7}], {"1": [_sm("1", 7, tipo="item", item_id=1, shop_id=9), _sm("2", 7, "oi?")]})
+    (e,) = ColetorShopee(cli, "s").coletar()
+    assert "produto" not in e.contexto and e.texto_cliente == "oi?"
+
+
+class MLComPedido(MLFalso):
+    def obter_pack(self, pid): return {"orders": [{"id": 5}], "shipment": {"id": 8}}
+    def obter_pedido(self, oid): return {"order_items": [{"item": {"id": "MLB1", "title": "Bota"}}], "shipping": {"id": 8}}
+    def obter_envio(self, eid): return {"status": "shipped", "shipping_option": {"estimated_delivery_final": {"date": "2026-12-20T00:00:00.000-03:00"}}}
+
+
+def test_ml_posvenda_traz_produto_foto_e_situacao_do_envio():
+    cli = MLComPedido(nao_lidas=[{"resource": "/packs/9/sellers/77", "count": 1}],
+                      mensagens={"/packs/9/sellers/77": [_mm("c", "10", "cadê meu pedido?")]},
+                      itens={"MLB1": {"title": "Bota Via Marte", "permalink": "https://ml/p", "pictures": [{"secure_url": "https://ml/f.jpg"}]}})
+    (e,) = ColetorML(cli, "c").coletar_mensagens()
+    assert e.contexto["produto"] == "Bota Via Marte" and e.contexto["foto"] == "https://ml/f.jpg" and e.contexto["link"] == "https://ml/p"
+    assert e.contexto["entrega"] == {"ultima_atualizacao": "Envio em trânsito", "previsao": "20/12/2026"}
+
+
+def test_ml_posvenda_guarda_a_compra_por_alguns_minutos_e_falha_nao_derruba_a_coleta():
+    cli = MLComPedido(nao_lidas=[{"resource": "/packs/9/sellers/77", "count": 1}], mensagens={"/packs/9/sellers/77": [_mm("c", "10", "oi")]},
+                      itens={"MLB1": "Bota"})
+    coletor = ColetorML(cli, "c")
+    coletor.coletar_mensagens(), coletor.coletar_mensagens()
+    assert cli.pedidos_item == ["MLB1"]  # 2 ciclos, 1 consulta so
+
+    class Quebrado(MLComPedido):
+        def obter_pack(self, pid): raise MLApiError("500")
+
+    (e,) = ColetorML(Quebrado(nao_lidas=cli.nao_lidas, mensagens=cli.mensagens), "c").coletar_mensagens()
+    assert "produto" not in e.contexto and e.texto_cliente == "oi"

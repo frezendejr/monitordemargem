@@ -279,3 +279,13 @@ def test_regras_tratam_a_ficha_como_dado_e_proibem_inventar():
 
     regras = carregar_regras()
     assert "<ficha_tecnica_do_anuncio>" in regras and "não invente" in regras
+
+
+def test_rastreio_do_pedido_entra_no_prompt_e_as_regras_mandam_nota_vazia_quando_esta_tudo_certo():
+    from atendimento.cerebro import ARQUIVO_REGRAS, montar_mensagem
+
+    msg = montar_mensagem("shopee", {"entrega": {"ultima_atualizacao": "Pedido em trânsito", "em": "10/12/2026", "previsao": "15/12/2026"}}, "cadê?")
+    assert "<rastreio_do_pedido>" in msg and "Pedido em trânsito (em 10/12/2026)" in msg and "15/12/2026" in msg
+    assert "<rastreio_do_pedido>" not in montar_mensagem("shopee", {}, "oi")
+    regras = ARQUIVO_REGRAS.read_text(encoding="utf-8")
+    assert "deve ficar VAZIA" in regras and "## Rastreio do pedido" in regras

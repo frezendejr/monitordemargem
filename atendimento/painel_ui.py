@@ -3,6 +3,7 @@ Nenhuma alteracao de dado acontece aqui: tudo passa por painel_servico (que exig
 
 from __future__ import annotations
 
+import html
 from datetime import datetime, timezone
 
 import streamlit as st
@@ -26,17 +27,43 @@ def _url_monitor() -> str:
         return str(st.secrets["MONITOR_URL"]) or URL_MONITOR  # opcional nos Secrets, se o endereco mudar
     except Exception:
         return os.environ.get("MONITOR_URL") or URL_MONITOR
-NOME_CANAL = {"shopee": "Shopee", "ml_pergunta": "ML · pergunta pública", "ml_mensagem": "ML · mensagem"}
-NOME_STATUS = {"enviada": "Enviada", "enviada_auto": "Enviada (automática)", "descartada": "Descartada", "aprovada": "Aprovada (enviando)"}
+NOME_CANAL = {"shopee": "Shopee", "ml_pergunta": "Mercado Livre · pergunta pública", "ml_mensagem": "Mercado Livre · mensagem pós-venda"}
+NOME_STATUS = {"enviada": "Respondida por uma pessoa", "enviada_auto": "Respondida pelo agente sozinho",
+               "descartada": "Descartada (sem resposta)", "aprovada": "Aprovada, enviando"}
+ROTULO_CATEGORIA = {
+    "pre_venda_medida": "Dúvida sobre medidas",
+    "pre_venda_numeracao": "Dúvida sobre numeração",
+    "pre_venda_material": "Dúvida sobre material",
+    "pre_venda_outros": "Outra dúvida antes da compra",
+    "entrega_prazo": "Entrega e rastreio",
+    "dano_transporte": "Chegou danificado",
+    "defeito_produto": "Defeito no produto",
+    "item_errado_troca": "Item errado ou troca",
+    "agradecimento": "Agradecimento",
+    "sem_conteudo": "Mensagem pronta do app (sem pergunta)",
+    "outro": "Outro assunto (sempre revisar)",
+}
+TELAS = ["Responder", "Agente sozinho", "Ensinar", "Autonomia", "Histórico"]
 
 _CSS = """<style>
 .stButton > button {min-height: 3rem; font-size: 1.05rem;}
 textarea {font-size: 1.05rem !important;}
+.faixa {border-radius: 12px; padding: 14px 16px; margin: 4px 0 14px 0; border-left: 8px solid;}
+.faixa .n {font-size: 2.4rem; font-weight: 800; line-height: 1;}
+.faixa .t {font-size: 1.1rem; font-weight: 600;}
+.faixa .s {font-size: .9rem; opacity: .85; margin-top: 4px;}
+.faixa.alerta {background: rgba(229,83,75,.14); border-color: #e5534b;}
+.faixa.ok {background: rgba(46,204,113,.14); border-color: #2ecc71;}
+.msg-cliente {font-size: 1.2rem; line-height: 1.45; padding: 12px 14px; border-radius: 12px; background: rgba(80,140,255,.14);
+  border-left: 6px solid #508cff; margin: 6px 0 10px 0; white-space: pre-wrap;}
+.chip {display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .85rem; font-weight: 600; margin-right: 6px;}
+.chip.canal {background: rgba(255,255,255,.12);} .chip.urgente {background: rgba(229,83,75,.25); color: #ff8a82;}
+.chip.prazo {background: rgba(245,166,35,.2); color: #f5a623;}
 </style>"""
 
 
 def _rotulo_categoria(cat: str) -> str:
-    return cat.replace("_", " ")
+    return ROTULO_CATEGORIA.get(cat, cat.replace("_", " "))
 
 
 def _duracao(horas: float) -> str:
@@ -96,23 +123,24 @@ def _tela_login(repo) -> None:
 _COR_AUTO, _COR_HUMANO, _COR_PENDENTE = "#2ecc71", "#f5a623", "#e5534b"
 
 
-def _pizza(fatias: list[tuple[str, int, str]], altura: int = 190) -> None:
-    """Grafico de pizza (rosca). fatias = (rotulo, valor, cor)."""
+def _rosca(fatias: list[tuple[str, int, str]], centro: str, altura: int = 150) -> None:
+    """Grafico de pizza (rosca) com o numero no meio. fatias = (rotulo, valor, cor)."""
     import altair as alt
     import pandas as pd
 
     df = pd.DataFrame(fatias, columns=["rotulo", "valor", "cor"])
-    grafico = (
-        alt.Chart(df).mark_arc(innerRadius=40, outerRadius=78)
+    arco = (
+        alt.Chart(df).mark_arc(innerRadius=44, outerRadius=68, stroke="#0e1117", strokeWidth=2)
         .encode(
             theta=alt.Theta("valor:Q", stack=True),
-            color=alt.Color("rotulo:N", scale=alt.Scale(domain=list(df["rotulo"]), range=list(df["cor"])),
-                            legend=alt.Legend(orient="bottom", title=None, labelFontSize=11, columns=1)),
+            color=alt.Color("rotulo:N", scale=alt.Scale(domain=list(df["rotulo"]), range=list(df["cor"])), legend=None),
             tooltip=[alt.Tooltip("rotulo:N", title=""), alt.Tooltip("valor:Q", title="Mensagens")],
         )
-        .properties(height=altura)
     )
-    st.altair_chart(grafico, use_container_width=True)
+    texto = (
+        alt.Chart(pd.DataFrame({"t": [centro]})).mark_text(fontSize=24, fontWeight="bold", color="#e6e6e6").encode(text="t:N")
+    )
+    st.altair_chart((arco + texto).properties(height=altura), use_container_width=True)
 
 
 def _pct(valor: float | None) -> str:
@@ -132,88 +160,143 @@ def _indicadores_em_cache(repo, usuario: dict, periodo: str) -> dict:
 def _indicadores(repo, usuario: dict) -> None:
     from atendimento import metricas
 
-    with st.expander("📊 Indicadores", expanded=True):
+    with st.expander("📊 Como o agente está indo", expanded=True):
         periodo = st.session_state.get("ind_periodo", "hoje")
         try:
             dados = _indicadores_em_cache(repo, usuario, periodo)
         except Exception as exc:  # um problema ao calcular nao pode esconder a fila
             st.warning(f"Não consegui calcular os indicadores agora: {exc}")
             return
-        st.markdown("**Respondido sozinho pelo agente** (meta: 100%)")
+        st.markdown("#### 🤖 Quanto o agente responde sozinho")
+        st.caption("Das mensagens que chegaram, quantas o agente respondeu sem ninguém aprovar. **A meta é 100%.** "
+                   "Mensagens descartadas não entram na conta.")
         colunas = st.columns(3)
         for col, a in zip(colunas, dados["autonomia"]):
             with col:
-                st.caption(a["rotulo"])
-                st.markdown(f"<div style='font-size:1.7rem;font-weight:700;line-height:1.1'>{_pct(a['pct'])}</div>",
-                            unsafe_allow_html=True)
+                st.markdown(f"**{a['rotulo']}**")
                 if a["total"]:
-                    _pizza([("Sozinho", a["auto"], _COR_AUTO), ("Com gente", a["humano"], _COR_HUMANO)])
-                    st.caption(f"{a['auto']} de {a['total']} mensagens")
+                    _rosca([("Agente sozinho", a["auto"], _COR_AUTO), ("Precisou de uma pessoa", a["humano"], _COR_HUMANO)],
+                           _pct(a["pct"]))
+                    st.caption(f"🟢 {a['auto']} sozinho  \n🟠 {a['humano']} com uma pessoa")
                 else:
-                    st.caption("Sem mensagens no período.")
-        st.caption("Não conta mensagens descartadas. Pendentes contam como “com gente”.")
+                    st.caption("Nenhuma mensagem neste período.")
         st.divider()
-        st.markdown("**Pendências para zerar** (meta: 0%)")
-        esq, dir_ = st.columns(2)
+        st.markdown("#### 📥 Falta responder")
+        st.caption("Mensagens esperando resposta agora, contra as já resolvidas no período. **A meta é zerar as pendentes.**")
         pend = dados["pendencias"]
+        esq, dir_ = st.columns([3, 2])
         with esq:
             if pend["abertas"] + pend["resolvidas"]:
-                _pizza([("Pendentes", pend["abertas"], _COR_PENDENTE), ("Resolvidas", pend["resolvidas"], _COR_AUTO)])
+                _rosca([("Esperando resposta", pend["abertas"], _COR_PENDENTE), ("Já resolvidas", pend["resolvidas"], _COR_AUTO)],
+                       str(pend["abertas"]), altura=170)
+                st.caption(f"🔴 {pend['abertas']} esperando resposta ({_pct(pend['pct'])})  \n🟢 {pend['resolvidas']} já resolvidas")
             else:
-                st.success("Nada pendente nem resolvido no período.")
+                st.success("Nada esperando nem resolvido neste período.")
         with dir_:
-            st.markdown(f"<div style='font-size:1.7rem;font-weight:700;line-height:1.1'>{_pct(pend['pct'])}</div>",
-                        unsafe_allow_html=True)
-            st.caption("pendentes")
-            st.write(f"**{pend['abertas']}** na fila · **{pend['resolvidas']}** resolvidas")
-            st.radio("Resolvidas em", list(metricas.PERIODOS), format_func=metricas.PERIODOS.get, key="ind_periodo",
-                     horizontal=False)
+            st.radio("Contar resolvidas de", list(metricas.PERIODOS), format_func=metricas.PERIODOS.get, key="ind_periodo")
+
+
+def _faixa_da_fila(itens: list[dict], config: Config, dados: dict | None) -> None:
+    """Faixa grande no topo: quantas conversas esperam resposta e qual vence primeiro."""
+    if not itens:
+        st.markdown('<div class="faixa ok"><div class="t">🎉 Nenhuma mensagem esperando resposta</div></div>', unsafe_allow_html=True)
+        return
+    restas = [config.prazo_resposta_horas - h for m in itens
+              if (h := horas_desde((m.get("contexto") or {}).get("recebida_em"))) is not None]
+    urgente = ""
+    if restas:
+        menor = min(restas)
+        urgente = "Uma já passou do prazo de resposta." if menor <= 0 else f"A mais urgente vence em {_duracao(menor)}."
+    resumo = ""
+    if dados:
+        resumo = " · ".join(f"{a['rotulo']}: {_pct(a['pct'])}" for a in dados["autonomia"])
+        resumo = f"<div class='s'>🤖 O agente respondeu sozinho — {resumo}</div>"
+    palavra = "conversa esperando" if len(itens) == 1 else "conversas esperando"
+    st.markdown(f'<div class="faixa alerta"><div class="n">{len(itens)}</div><div class="t">{palavra} a sua resposta</div>'
+                f'<div class="s">{urgente}</div>{resumo}</div>', unsafe_allow_html=True)
+
+
+def _motivo_legivel(motivo: str) -> str:
+    """Os motivos que o robo grava, em linguagem simples."""
+    m = str(motivo)
+    if m == "categoria ainda em modo revisar":
+        return "este assunto ainda não foi liberado para responder sozinho"
+    if m == "o agente deixou nota interna":
+        return "o agente pediu para uma pessoa conferir"
+    if m.startswith('categoria "outro"'):
+        return "assunto fora do padrão (sempre revisado)"
+    if m.startswith("confianca "):
+        return "o agente não teve certeza suficiente (" + m.replace("confianca ", "confiança ").replace(" abaixo de ", ", mínimo ") + ")"
+    if m.startswith("checagem: "):
+        return "resposta barrada por segurança (" + m[len("checagem: "):] + ")"
+    return m
 
 
 def _fila(repo, usuario: dict, config: Config) -> None:
     aviso = st.session_state.pop("aviso_painel", None)
     if aviso:
         st.success(aviso)
-    _indicadores(repo, usuario)
     itens = servico.fila(repo, usuario)
+    try:
+        resumo_ind = _indicadores_em_cache(repo, usuario, st.session_state.get("ind_periodo", "hoje"))
+    except Exception:
+        resumo_ind = None
+    _faixa_da_fila(itens, config, resumo_ind)
     if not itens:
-        st.success("Nada na fila. Tudo respondido.")
         st.button("Atualizar", use_container_width=True)
+        _indicadores(repo, usuario)
         return
     pos = st.session_state.get("pular", 0) % len(itens)
     m = itens[pos]
     ctx = m.get("contexto") or {}
     agente = ctx.get("agente") or {}
 
-    st.caption(f"{len(itens)} na fila · mostrando {pos + 1} de {len(itens)}")
+    st.caption(f"Mostrando {pos + 1} de {len(itens)}")
     recebida = ctx.get("recebida_em") or m.get("criado_em")
-    st.markdown(f"**{NOME_CANAL.get(m['canal'], m['canal'])}** · {m['conta']} · recebida {_ha(recebida)}")
     restam = config.prazo_resposta_horas - (horas_desde(ctx.get("recebida_em")) or 0) if ctx.get("recebida_em") else None
+    chips = f'<span class="chip canal">{html.escape(NOME_CANAL.get(m["canal"], m["canal"]))} · {html.escape(str(m["conta"]))}</span>'
     if restam is not None:
-        st.caption(f"Prazo de resposta: {'restam ' + _duracao(restam) if restam > 0 else 'vencido'}")
+        classe = "urgente" if restam < 6 else "prazo"
+        chips += f'<span class="chip {classe}">⏰ {"vence em " + _duracao(restam) if restam > 0 else "prazo vencido"}</span>'
+    st.markdown(chips, unsafe_allow_html=True)
+    st.caption(f"Recebida {_ha(recebida)}")
     if m["status"] == "erro":
         st.error(servico.explicar_erro_envio(m.get("erro"))[0])
-    if ctx.get("foto"):
-        st.image(ctx["foto"], width=180)
-    if ctx.get("produto"):
-        st.caption(f"Produto: {ctx['produto']}" + (f" · [ver anúncio]({ctx['link']})" if ctx.get("link") else ""))
+    if ctx.get("foto") or ctx.get("produto"):
+        col_foto, col_info = st.columns([1, 2])
+        if ctx.get("foto"):
+            col_foto.image(ctx["foto"], use_container_width=True)
+        if ctx.get("produto"):
+            col_info.markdown(f"**{ctx['produto']}**")
+            col_info.caption("Produto sobre o qual o cliente está perguntando")
+        if ctx.get("link"):
+            col_info.link_button("Ver o anúncio", ctx["link"])
+    entrega = ctx.get("entrega") or {}
+    if entrega:
+        partes = [entrega.get("ultima_atualizacao")] if entrega.get("ultima_atualizacao") else []
+        if entrega.get("em"):
+            partes.append(f"em {entrega['em']}")
+        if entrega.get("previsao"):
+            partes.append(f"previsão de entrega {entrega['previsao']}")
+        if partes:
+            st.info("🚚 Rastreio do pedido: " + " · ".join(partes))
     historico = ctx.get("historico") or []
     if historico:
         with st.expander(f"Conversa anterior ({len(historico)})"):
             for h in historico:
                 st.markdown(f"**{'Cliente' if h['de'] == 'cliente' else 'Loja'}:** {h['texto']}")
-    st.markdown("**Cliente:**")
-    st.info(m["texto_cliente"])
+    st.markdown("**O cliente escreveu:**")
+    st.markdown(f'<div class="msg-cliente">{html.escape(m["texto_cliente"])}</div>', unsafe_allow_html=True)
     if ctx.get("cliente_enviou_foto"):
         st.caption("O cliente já enviou foto nesta conversa.")
 
     if m.get("nota_interna"):
-        st.warning(f"Nota do agente: {m['nota_interna']}")
+        st.warning(f"O agente pede atenção: {m['nota_interna']}")
     motivos = agente.get("motivos") or []
     if motivos:
-        st.caption("Por que está na fila: " + "; ".join(motivos))
+        st.caption("Por que o agente não respondeu sozinho: " + "; ".join(_motivo_legivel(x) for x in motivos))
     if m.get("confianca") is not None:
-        st.caption(f"Confiança do agente: {float(m['confianca']):.0%}")
+        st.caption(f"Confiança do agente nesta resposta: {float(m['confianca']):.0%}")
 
     limite = LIMITE_CARACTERES[m["canal"]]
     chave_txt = f"txt_{m['id']}"
@@ -223,8 +306,8 @@ def _fila(repo, usuario: dict, config: Config) -> None:
         st.session_state[chave_txt] = ""
 
     st.markdown("**Sua resposta ao cliente**")
-    st.caption("Esta é a sugestão do agente. Pode editar, apagar e escrever a sua: é isto que será enviado "
-               "e é com isto que o agente aprende.")
+    st.caption("A sugestão do agente já está preenchida. Edite, ou apague e escreva a sua: é o que será enviado "
+               "e é com isso que o agente aprende.")
     texto = st.text_area("Resposta que será enviada", value=m.get("resposta_final") or rascunho, height=220,
                          key=chave_txt, label_visibility="collapsed")
     c_cont, c_zero = st.columns([3, 2])
@@ -234,7 +317,7 @@ def _fila(repo, usuario: dict, config: Config) -> None:
         st.warning(a)
 
     atual = m.get("categoria") or m.get("categoria_sugerida") or "outro"
-    categoria = st.selectbox("Tipo da pergunta (o agente aprende dentro desta categoria)", CATEGORIAS,
+    categoria = st.selectbox("Assunto da mensagem (o agente aprende dentro deste assunto)", CATEGORIAS,
                              index=CATEGORIAS.index(atual) if atual in CATEGORIAS else len(CATEGORIAS) - 1,
                              format_func=_rotulo_categoria, key=f"cat_{m['id']}")
     nivel, aprendizado = servico.situacao_do_aprendizado(m, texto, categoria)
@@ -270,7 +353,7 @@ def _fila(repo, usuario: dict, config: Config) -> None:
                                                 if nivel != "sem_categoria" else "Aprovada. O envio sai em até 1 minuto (sem ensinar o agente: categoria “outro”).")
             st.rerun()
     c1, c2 = st.columns(2)
-    if c1.button("Descartar", use_container_width=True, key=f"desc_{m['id']}"):
+    if c1.button("Descartar (não responder)", use_container_width=True, key=f"desc_{m['id']}"):
         try:
             servico.descartar(repo, usuario, m["id"])
         except (servico.ErroAcao, servico.AcessoNegado) as exc:
@@ -278,29 +361,45 @@ def _fila(repo, usuario: dict, config: Config) -> None:
         else:
             st.session_state["aviso_painel"] = "Descartada (nenhuma resposta enviada)."
             st.rerun()
-    if c2.button("Pular", use_container_width=True, key=f"pular_{m['id']}"):
+    if c2.button("Pular para a próxima", use_container_width=True, key=f"pular_{m['id']}"):
         st.session_state["pular"] = pos + 1
         st.rerun()
+    st.divider()
+    _indicadores(repo, usuario)
 
 
 def _treino(repo, usuario: dict, config: Config) -> None:
-    st.caption(f"Uma categoria passa a responder sozinha após {config.min_revisoes} respostas revisadas, "
-               f"com {config.taxa_aprovacao:.0%} ou mais enviadas sem nenhuma edição.")
+    st.markdown("#### 🎓 Quais assuntos o agente já responde sozinho")
+    st.caption(f"Cada assunto começa em **revisão** (uma pessoa aprova). Passa a **responder sozinho** quando tem "
+               f"{config.min_revisoes} respostas revisadas e {config.taxa_aprovacao:.0%} ou mais enviadas sem nenhuma edição. "
+               f"Mesmo liberado, o agente só envia sozinho se tiver certeza (confiança mínima de {config.confianca_minima:.0%}), "
+               f"sem pedir conferência e sem barrar na checagem de segurança do texto.")
+    admin = e_admin(usuario)
     for linha in servico.resumo_treino(repo, usuario, config):
         with st.container(border=True):
             st.markdown(f"**{_rotulo_categoria(linha['categoria'])}**")
             if not linha["promovivel"]:
-                st.caption("Sempre passa por revisão (nunca fica automática).")
+                st.caption("🔒 Sempre passa por uma pessoa (nunca responde sozinho).")
                 continue
             taxa = "—" if linha["taxa"] is None else f"{linha['taxa']:.0%}"
-            st.write(f"Modo: **{'automático' if linha['modo'] == 'auto' else 'revisar'}** · "
-                     f"{linha['revisoes']} revisões · {taxa} sem edição")
-            if linha["modo"] == "revisar":
-                st.progress(min(1.0, linha["revisoes"] / config.min_revisoes),
-                            text=f"{linha['revisoes']}/{config.min_revisoes} revisões")
-            elif st.button("Voltar para revisar", key=f"rev_{linha['categoria']}", use_container_width=True):
-                servico.voltar_para_revisar(repo, usuario, linha["categoria"])
-                st.rerun()
+            if linha["modo"] == "auto":
+                st.success(f"🤖 Responde sozinho · {linha['revisoes']} respostas revisadas · {taxa} sem edição")
+                if st.button("Voltar a exigir revisão", key=f"rev_{linha['categoria']}", use_container_width=True):
+                    servico.voltar_para_revisar(repo, usuario, linha["categoria"])
+                    st.rerun()
+                continue
+            st.warning(f"👀 Uma pessoa revisa · {linha['revisoes']} respostas revisadas · {taxa} sem edição")
+            st.progress(min(1.0, linha["revisoes"] / config.min_revisoes),
+                        text=f"{linha['revisoes']} de {config.min_revisoes} revisões para liberar" +
+                        (f" (faltam {linha['faltam']})" if linha["faltam"] else ""))
+            if admin:
+                with st.expander("Liberar agora, sem esperar as revisões (administrador)"):
+                    st.caption("Use quando você já confia no agente neste assunto. Ele passa a responder sozinho "
+                               "as mensagens em que tiver certeza. Dá para voltar atrás a qualquer momento.")
+                    if st.button("Liberar este assunto para responder sozinho", key=f"lib_{linha['categoria']}",
+                                 use_container_width=True):
+                        servico.liberar_automatico(repo, usuario, linha["categoria"])
+                        st.rerun()
 
 
 def _ensinar(repo, usuario: dict) -> None:
@@ -380,7 +479,7 @@ def _data_br(valor) -> str:
 def _automaticas(repo, usuario: dict) -> None:
     from atendimento import metricas
 
-    st.caption("Respostas que o agente enviou sozinho, sem ninguém revisar. Confira se estão boas: "
+    st.caption("Respostas que o agente enviou sozinho, sem ninguém aprovar. Confira se estão boas: "
                "se alguma estiver errada, ensine o certo na aba Ensinar.")
     c1, c2 = st.columns(2)
     periodo = c1.selectbox("Período", ["hoje", "7d", "30d", "tudo"], index=1,
@@ -396,6 +495,8 @@ def _automaticas(repo, usuario: dict) -> None:
         categoria = _rotulo_categoria(m.get("categoria") or "-")
         with st.expander(f"{_data_br(m.get('criado_em'))} · {NOME_CANAL.get(m['canal'], m['canal'])} · {categoria}"):
             ctx = m.get("contexto") or {}
+            if ctx.get("foto"):
+                st.image(ctx["foto"], width=120)
             if ctx.get("produto"):
                 st.caption(f"Produto: {ctx['produto']}" + (f" · [ver anúncio]({ctx['link']})" if ctx.get("link") else ""))
             st.markdown("**Cliente:**")
@@ -451,17 +552,17 @@ def renderizar(repo, config: Config | None = None) -> None:
         st.rerun()
     if segredo:
         minha_conta.caixa_trocar_senha(st, repo, usuario, segredo)
-    telas = ["Fila", "Automáticas", "Ensinar", "Treino", "Histórico"] + (["Usuários"] if e_admin(usuario) else [])
+    telas = TELAS + (["Usuários"] if e_admin(usuario) else [])
     tela = st.radio("Tela", telas, horizontal=True, label_visibility="collapsed")
-    if tela == "Fila":
+    if tela == "Responder":
         _fila(repo, usuario, config)
-    elif tela == "Automáticas":
+    elif tela == "Agente sozinho":
         _automaticas(repo, usuario)
     elif tela == "Ensinar":
         _ensinar(repo, usuario)
     elif tela == "Usuários":
         _usuarios(repo, usuario)
-    elif tela == "Treino":
+    elif tela == "Autonomia":
         _treino(repo, usuario, config)
     else:
         _historico(repo, usuario)

@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
-from atendimento.prazo import para_iso_utc
+from atendimento.prazo import FUSO_BRASILIA, para_iso_utc
 from atendimento.canais.base import Entrada, ErroEnvio
 
 logger = logging.getLogger(__name__)
@@ -117,6 +118,35 @@ def montar_entrada_mensagem(conta: str, resource: str, mensagens: list[dict], ve
     )
 
 
+_STATUS_ENVIO = {
+    "pending": "aguardando liberação do envio", "handling": "em preparação pela loja", "ready_to_ship": "pronto para envio",
+    "shipped": "em trânsito", "delivered": "entregue", "not_delivered": "não entregue", "cancelled": "cancelado",
+}
+_TTL_POS_VENDA_S = 10 * 60
+
+
+def _data_br(iso) -> str:
+    from datetime import datetime
+
+    try:
+        return datetime.fromisoformat(para_iso_utc(iso)).astimezone(FUSO_BRASILIA).strftime("%d/%m/%Y") if iso else ""
+    except ValueError:
+        return ""
+
+
+def resumo_do_envio(envio: dict) -> dict:
+    """Situacao do envio do Mercado Envios para o agente e a equipe: ultima_atualizacao, previsao."""
+    status = str(envio.get("status") or "")
+    previsao = _data_br(((envio.get("shipping_option") or {}).get("estimated_delivery_final") or {}).get("date")
+                        or (envio.get("shipping_option") or {}).get("estimated_delivery_time", {}).get("date"))
+    saida = {}
+    if status:
+        saida["ultima_atualizacao"] = "Envio " + _STATUS_ENVIO.get(status, status)
+    if previsao and status not in ("delivered", "cancelled"):
+        saida["previsao"] = previsao
+    return saida
+
+
 class ColetorML:
     def __init__(self, cliente, conta: str, agente_id: str = ""):
         self.cliente = cliente
@@ -124,6 +154,7 @@ class ColetorML:
         self.agente_id = agente_id
         self._itens: dict[str, tuple[str, list[str], str]] = {}
         self._visual: dict[str, dict] = {}
+        self._pos_venda: dict[str, tuple[float, dict]] = {}
 
     def _item(self, item_id: str) -> tuple[str, list[str], str]:
         """(titulo, ficha, descricao) do anuncio. Em caso de erro devolve vazio e tenta de novo na proxima vez."""
@@ -143,6 +174,37 @@ class ColetorML:
             self._itens[item_id] = (str(item.get("title") or ""), ficha_do_item(item), descricao)
             self._visual[item_id] = foto_e_link(item)
         return self._itens[item_id]
+
+    def _dados_do_pedido(self, resource: str) -> dict:
+        """Produto (titulo, foto, link, ficha) e situacao do envio da compra da conversa pos-venda.
+        Guardado por 10 min (a conversa nao lida volta a cada ciclo). Falhou: devolve o que deu."""
+        guardado = self._pos_venda.get(resource)
+        if guardado and time.monotonic() - guardado[0] < _TTL_POS_VENDA_S:
+            return guardado[1]
+        achado: dict = {}
+        origem = re.search(r"/(packs|orders)/(\d+)", resource)
+        if origem:
+            try:
+                numero, envio_id = origem.group(2), ""
+                if origem.group(1) == "packs":
+                    pack = self.cliente.obter_pack(numero)
+                    numero = str(((pack.get("orders") or [{}])[0]).get("id") or "")
+                    envio_id = str((pack.get("shipment") or {}).get("id") or "")
+                pedido = self.cliente.obter_pedido(numero) if numero else {}
+                item_id = str((((pedido.get("order_items") or [{}])[0]).get("item") or {}).get("id") or "")
+                envio_id = envio_id or str((pedido.get("shipping") or {}).get("id") or "")
+                if item_id:
+                    titulo, ficha, descricao = self._item(item_id)
+                    achado.update({k: v for k, v in {"item_id": item_id, "produto": titulo, "ficha": ficha,
+                                                      "descricao": descricao, **self._visual.get(item_id, {})}.items() if v})
+                if envio_id:
+                    entrega = resumo_do_envio(self.cliente.obter_envio(envio_id))
+                    if entrega:
+                        achado["entrega"] = entrega
+            except Exception as exc:  # a compra e um extra: sem ela ainda da pra responder
+                logger.warning("[%s] Nao consegui a compra de %s: %s", self.conta, resource, exc)
+        self._pos_venda[resource] = (time.monotonic(), achado)
+        return achado
 
     def coletar_perguntas(self) -> list[Entrada]:
         entradas = []
@@ -186,6 +248,8 @@ class ColetorML:
             mensagens = corpo.get("messages") or corpo.get("results") or []
             entrada = montar_entrada_mensagem(self.conta, resource, mensagens, vendedor, self.agente_id)
             if entrada:
+                for chave, valor in self._dados_do_pedido(resource).items():
+                    entrada.contexto.setdefault(chave, valor)
                 entradas.append(entrada)
         return entradas
 

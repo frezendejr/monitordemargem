@@ -381,6 +381,11 @@ class ShopeeClient:
             },
         )
 
+    def obter_anuncio_basico(self, item_id: str | int) -> dict:
+        """/api/v2/product/get_item_base_info de UM anuncio (nome, imagens). {} se a Shopee nao devolver."""
+        resp = self._get("/api/v2/product/get_item_base_info", {"item_id_list": str(item_id)})
+        return ((resp.get("response") or {}).get("item_list") or [{}])[0]
+
     def obter_escrow_detalhe(self, order_sn: str) -> dict:
         """/api/v2/payment/get_escrow_detail - onde ficam comissao/taxas
         reais cobradas pela Shopee nesse pedido (campo order_income). Nomes

@@ -97,6 +97,15 @@ def montar_mensagem(canal: str, contexto: dict | None, texto_cliente: str, parec
     ficha = [str(l).strip() for l in (contexto.get("ficha") or []) if str(l).strip()]
     if ficha:
         partes.append("<ficha_tecnica_do_anuncio>\n" + "\n".join(ficha) + "\n</ficha_tecnica_do_anuncio>")
+    entrega = contexto.get("entrega") or {}
+    if entrega:
+        linhas = []
+        if entrega.get("ultima_atualizacao"):
+            linhas.append("Ultima atualizacao: " + str(entrega["ultima_atualizacao"]) + (f" (em {entrega['em']})" if entrega.get("em") else ""))
+        if entrega.get("previsao"):
+            linhas.append("Previsao de entrega informada pela plataforma: " + str(entrega["previsao"]))
+        if linhas:
+            partes.append("<rastreio_do_pedido>\n" + "\n".join(linhas) + "\n</rastreio_do_pedido>")
     if contexto.get("cliente_enviou_foto"):
         partes.append("Contexto: o cliente JA enviou foto nesta conversa.")
     descricao = str(contexto.get("descricao") or "").strip()

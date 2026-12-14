@@ -113,6 +113,17 @@ def voltar_para_revisar(repo, usuario: dict | None, categoria: str) -> None:
     repo.definir_modo(categoria, "revisar")
 
 
+def liberar_automatico(repo, usuario: dict | None, categoria: str) -> None:
+    """Decisao do administrador: a categoria passa a responder sozinha SEM esperar as revisoes minimas.
+    Continuam valendo a confianca minima, a nota interna vazia e as checagens de texto em cada resposta."""
+    usuario = exigir_login(usuario)
+    if not usuario.get("admin"):
+        raise AcessoNegado("So o administrador libera uma categoria para responder sozinha")
+    if categoria == CATEGORIA_NUNCA_AUTO or categoria not in CATEGORIAS:
+        raise ErroAcao("Esta categoria nunca responde sozinha")
+    repo.definir_modo(categoria, "auto")
+
+
 def resumo_treino(repo, usuario: dict | None, config) -> list[dict]:
     """Uma linha por categoria: modo, revisoes, % sem edicao e quanto falta para a promocao."""
     exigir_login(usuario)

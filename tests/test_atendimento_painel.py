@@ -564,13 +564,40 @@ def test_aba_usuarios_cria_com_exigir_troca_e_senha_nova_do_admin_remarca_ou_lim
     assert "trocar_senha" not in repo.obter_usuario("ana")
 
 
-def test_tela_mostra_indicadores_de_pizza_na_fila_e_a_aba_automaticas(app):
+def test_tela_mostra_faixa_da_fila_indicadores_de_pizza_e_a_aba_do_agente_sozinho(app):
     app.text_input[0].set_value("maria")
     app.text_input[1].set_value("senha-boa-123")
     app.button[0].click()
     app.run()
-    assert [e.label for e in app.expander][:1] == ["📊 Indicadores"]
-    assert any(e.type in ("arrow_vega_lite_chart", "vega_lite_chart") for e in app.main)  # a fila do teste tem 1 pendente: ha ao menos a pizza de pendencias
-    assert "Automáticas" in [o for r in app.radio for o in r.options]
-    app.radio[0].set_value("Automáticas").run()
+    assert any("esperando a sua resposta" in e.value for e in app.markdown)  # faixa de destaque no topo
+    assert [e.label for e in app.expander if "indo" in e.label] == ["📊 Como o agente está indo"]
+    assert any(e.type in ("arrow_vega_lite_chart", "vega_lite_chart") for e in app.main)  # pizza de pendencias
+    opcoes = [o for r in app.radio for o in r.options]
+    assert opcoes[:5] == ["Responder", "Agente sozinho", "Ensinar", "Autonomia", "Histórico"]
+    app.radio[0].set_value("Agente sozinho").run()
     assert any("Nenhuma resposta automática" in e.value for e in app.info)
+
+
+def test_cartao_mostra_foto_produto_e_rastreio_e_explica_o_motivo_em_portugues(app):
+    app.session_state["usuario_painel"] = {"usuario": "maria", "nome": "Maria"}
+    m = app.repo.listar_mensagens("pendente")[0]
+    app.repo.atualizar_mensagem(m["id"], contexto={
+        "foto": "https://exemplo.com/f.jpg", "produto": "Bota Dakota D2441", "link": "https://exemplo.com/p",
+        "entrega": {"ultima_atualizacao": "Pedido em transito", "em": "10/12/2026", "previsao": "15/12/2026"},
+        "agente": {"motivos": ["categoria ainda em modo revisar", "o agente deixou nota interna", "confianca 0.60 abaixo de 0.80"]}})
+    app.run()
+    texto = " ".join(e.value for e in list(app.markdown) + list(app.info) + list(app.caption))
+    assert "Bota Dakota D2441" in texto and "Rastreio do pedido" in texto and "previsão de entrega 15/12/2026" in texto
+    assert "ainda não foi liberado para responder sozinho" in texto and "pediu para uma pessoa conferir" in texto
+    assert "image" in {e.type for e in app.main} and "link_button" in {e.type for e in app.main}
+
+
+def test_administrador_libera_assunto_para_responder_sozinho_e_outros_nao(app):
+    from atendimento.painel_servico import AcessoNegado, liberar_automatico
+
+    with pytest.raises(AcessoNegado):
+        liberar_automatico(app.repo, {"usuario": "maria"}, "entrega_prazo")
+    liberar_automatico(app.repo, {"usuario": "junior", "admin": True}, "entrega_prazo")
+    assert app.repo.obter_modos()["entrega_prazo"] == "auto"
+    with pytest.raises(ValueError):
+        liberar_automatico(app.repo, {"usuario": "junior", "admin": True}, "outro")

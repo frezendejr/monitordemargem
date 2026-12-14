@@ -158,15 +158,26 @@ def avisar_equipe(repo, notificador: Notificador | None, resumo: Resumo) -> None
 def limpar_fila(repo, config: Config, coleta) -> int:
     """Tira da fila o que nao precisa mais de resposta da equipe. Devolve quantas saiu.
     1) passou do prazo de resposta; 2) pergunta publica do ML que ja nao esta sem resposta (foi respondida
-    ou apagada no proprio ML). Para 2 so vale a conta cuja coleta funcionou neste ciclo."""
+    ou apagada no proprio ML; so vale a conta cuja coleta funcionou neste ciclo); 3) o cliente escreveu de novo
+    na mesma conversa: so a mensagem mais nova fica (ela ja traz as anteriores)."""
     abertas = {(e.conta, e.ref_externa) for e in coleta.entradas if e.canal == "ml_pergunta"}
     contas_com_erro = " ".join(coleta.erros)
     removidas = 0
-    for m in repo.listar_mensagens(["pendente", "erro"], limite=1000):
+    recentes = repo.listar_mensagens(None, limite=1000, recentes=True)
+    mais_nova: dict[tuple, int] = {}
+    for m in recentes:
+        if m["canal"] != "ml_pergunta":  # cada pergunta publica e uma conversa propria
+            chave = (m["canal"], m["conta"], m["ref_externa"])
+            mais_nova[chave] = max(mais_nova.get(chave, 0), m["id"])
+    for m in recentes:
+        if m["status"] not in ("pendente", "erro"):
+            continue
         recebida = (m.get("contexto") or {}).get("recebida_em")
         motivo = None
         if vencida(recebida, config.prazo_resposta_horas):
             motivo = "prazo_vencido"
+        elif m["canal"] != "ml_pergunta" and mais_nova[(m["canal"], m["conta"], m["ref_externa"])] > m["id"]:
+            motivo = "substituida_por_mensagem_mais_nova"  # o cliente escreveu de novo: a mais nova ja traz tudo
         elif m["canal"] == "ml_pergunta" and f"ML {m['conta']}:" not in contas_com_erro \
                 and (m["conta"], m["ref_externa"]) not in abertas:
             motivo = "resolvida_no_marketplace"
