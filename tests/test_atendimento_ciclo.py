@@ -539,3 +539,17 @@ def test_fila_mostra_uma_entrada_por_conversa():
         _aberta(repo, "conv1", f"m{n}")
     _aberta(repo, "conv2", "x")
     assert sorted(m["ultima_msg_id"] for m in listar_fila(repo)) == ["m2", "x"]
+
+
+def test_mensagem_aberta_antiga_recebe_foto_produto_e_rastreio_sem_trocar_o_que_ja_tem():
+    from atendimento.ciclo import completar_contexto_das_abertas
+
+    repo = RepoMemoria()
+    i = repo.inserir_mensagem({"canal": "shopee", "conta": "s", "ref_externa": "c1", "ultima_msg_id": "m1", "destinatario": "d",
+                               "texto_cliente": "x", "contexto": {"produto": "Nome antigo", "historico": []}})
+    e = Entrada("shopee", "s", "c1", "m1", "d", "x", {"foto": "https://f/1.jpg", "produto": "Nome novo", "entrega": {"previsao": "20/12/2026"}})
+    outra = Entrada("shopee", "s", "c9", "m9", "d", "y", {"foto": "https://f/2.jpg"})
+    assert completar_contexto_das_abertas(repo, [e, outra]) == 1
+    ctx = repo.obter_mensagem(i)["contexto"]
+    assert ctx["foto"] == "https://f/1.jpg" and ctx["produto"] == "Nome antigo" and ctx["entrega"] == {"previsao": "20/12/2026"} and ctx["historico"] == []
+    assert completar_contexto_das_abertas(repo, [e]) == 0  # nada novo a acrescentar

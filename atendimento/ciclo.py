@@ -190,6 +190,27 @@ def limpar_fila(repo, config: Config, coleta) -> int:
     return removidas
 
 
+CAMPOS_VISUAIS = ("foto", "produto", "link", "item_id", "entrega", "ficha", "descricao")
+
+
+def completar_contexto_das_abertas(repo, entradas) -> int:
+    """Mensagem que ja esta na fila e ainda nao tem foto/produto/rastreio (guardada antes de o robo coletar isso)
+    recebe o que a coleta de agora trouxe. So acrescenta campos que faltam; nunca troca o que ja existe."""
+    abertas = {(m["canal"], m["conta"], m["ref_externa"], m["ultima_msg_id"]): m
+               for m in repo.listar_mensagens(["pendente", "erro"], limite=1000)}
+    atualizadas = 0
+    for e in entradas:
+        m = abertas.get((e.canal, e.conta, e.ref_externa, e.ultima_msg_id))
+        if not m:
+            continue
+        contexto = dict(m.get("contexto") or {})
+        novos = {k: e.contexto[k] for k in CAMPOS_VISUAIS if e.contexto.get(k) and not contexto.get(k)}
+        if novos:
+            repo.atualizar_mensagem(m["id"], contexto={**contexto, **novos})
+            atualizadas += 1
+    return atualizadas
+
+
 def executar_ciclo(config: Config, repo, canais, cerebro, notificador: Notificador | None = None) -> Resumo:
     resumo = Resumo()
     resumo.promovidas = avaliar_promocoes(repo, config)
@@ -199,6 +220,10 @@ def executar_ciclo(config: Config, repo, canais, cerebro, notificador: Notificad
     resumo.erros_coleta = coleta.erros
     resumo.coletadas = len(coleta.entradas)
     resumo.removidas = limpar_fila(repo, config, coleta)
+    try:
+        completar_contexto_das_abertas(repo, coleta.entradas)
+    except Exception as exc:  # e um extra: nao pode parar o ciclo
+        logger.warning("Nao consegui completar o contexto das mensagens abertas: %s", exc)
     modos = repo.obter_modos()
     analisadas = 0
     for i, entrada in enumerate(coleta.entradas):
