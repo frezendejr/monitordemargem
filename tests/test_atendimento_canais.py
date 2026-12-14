@@ -596,3 +596,26 @@ def test_ml_posvenda_guarda_a_compra_por_alguns_minutos_e_falha_nao_derruba_a_co
 
     (e,) = ColetorML(Quebrado(nao_lidas=cli.nao_lidas, mensagens=cli.mensagens), "c").coletar_mensagens()
     assert "produto" not in e.contexto and e.texto_cliente == "oi"
+
+
+def test_shopee_sem_cartao_usa_o_pedido_mais_recente_do_comprador():
+    from atendimento.canais.shopee import ColetorShopee
+
+    class Cli(ShopeeComProdutos):
+        listas = 0
+        def obter_lista_pedidos(self, ini, fim, cursor="", time_range_field="x"):
+            Cli.listas += 1
+            assert time_range_field == "create_time" and fim - ini <= 15 * 86400
+            return {"response": {"order_list": [{"order_sn": "A"}, {"order_sn": "B"}], "more": False}}
+        def obter_pedidos_detalhados(self, sns):
+            return [{"buyer_user_id": 7, "create_time": 100, "order_status": "COMPLETED", "item_list": [{"item_id": 1}]},
+                    {"buyer_user_id": 7, "create_time": 200, "order_status": "SHIPPED", "item_list": [{"item_id": 55}]},
+                    {"buyer_user_id": 9, "create_time": 50, "order_status": "SHIPPED", "item_list": []}]
+
+    cli = Cli([{"conversation_id": 1, "to_id": 7, "shop_id": 9}, {"conversation_id": 2, "to_id": 8, "shop_id": 9}],
+              {"1": [_sm("1", 7, "cadê?")], "2": [_sm("2", 8, "oi")]},
+              anuncios={"55": {"item_name": "Bota Dakota", "image": {"image_url_list": ["br-9-x"]}}})
+    e1, e2 = ColetorShopee(cli, "s").coletar()
+    assert e1.contexto["produto"] == "Bota Dakota" and e1.contexto["link"] == "https://shopee.com.br/product/9/55"
+    assert e1.contexto["entrega"] == {"ultima_atualizacao": "Pedido enviado"}
+    assert "produto" not in e2.contexto and Cli.listas == 1  # lista de pedidos buscada uma vez para as duas conversas

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime
 
 from atendimento.canais.base import Entrada
@@ -13,6 +14,13 @@ logger = logging.getLogger(__name__)
 CANAL = "shopee"
 _TIPOS_FOTO = {"image", "image_with_text", "video"}
 MAX_HISTORICO = 10
+JANELA_PEDIDOS_DIAS = 14      # a Shopee limita a consulta de pedidos a 15 dias
+MAX_PEDIDOS = 300
+TTL_PEDIDOS_S = 10 * 60
+STATUS_PEDIDO = {
+    "UNPAID": "aguardando pagamento", "READY_TO_SHIP": "pronto para envio, aguardando coleta", "PROCESSED": "em separação para envio",
+    "SHIPPED": "enviado", "COMPLETED": "concluído", "IN_CANCEL": "em cancelamento", "CANCELLED": "cancelado", "TO_RETURN": "em devolução",
+}
 URL_FOTO = "https://down-br.img.susercontent.com/file/"
 URL_ANUNCIO = "https://shopee.com.br/product/{shop_id}/{item_id}"
 
@@ -132,6 +140,7 @@ class ColetorShopee:
         self.cliente = cliente
         self.loja = loja
         self._anuncios: dict[str, dict] = {}
+        self._pedidos: tuple[float, dict[str, dict]] | None = None
 
     def _anuncio(self, item_id: str, shop_id: str = "") -> dict:
         """Titulo, foto e link do anuncio (guardado na memoria; em erro devolve vazio e tenta de novo depois)."""
@@ -150,8 +159,45 @@ class ColetorShopee:
         self._anuncios[item_id] = achado
         return achado
 
-    def _enriquecer(self, contexto: dict) -> None:
-        """Preenche produto/foto/link a partir do cartao de produto ou de pedido da conversa (so se existirem)."""
+    def _pedidos_por_comprador(self) -> dict[str, dict]:
+        """Pedido mais recente de cada comprador nos ultimos 14 dias {comprador: {item_id, status}}. Guardado por 10 min."""
+        if self._pedidos and time.monotonic() - self._pedidos[0] < TTL_PEDIDOS_S:
+            return self._pedidos[1]
+        por_comprador: dict[str, dict] = {}
+        try:
+            fim = int(time.time())
+            sns, cursor = [], ""
+            for _ in range(5):
+                resp = (self.cliente.obter_lista_pedidos(fim - JANELA_PEDIDOS_DIAS * 86400, fim, cursor, time_range_field="create_time")
+                        .get("response") or {})
+                sns += [o["order_sn"] for o in resp.get("order_list") or [] if o.get("order_sn")]
+                cursor = resp.get("next_cursor") or ""
+                if not resp.get("more") or not cursor:
+                    break
+            recentes: dict[str, int] = {}
+            for i in range(0, min(len(sns), MAX_PEDIDOS), 50):
+                for o in self.cliente.obter_pedidos_detalhados(sns[i:i + 50]):
+                    comprador, criado = str(o.get("buyer_user_id") or ""), int(o.get("create_time") or 0)
+                    itens = o.get("item_list") or []
+                    if comprador and itens and criado >= recentes.get(comprador, -1):
+                        recentes[comprador] = criado
+                        por_comprador[comprador] = {"item_id": str(itens[0].get("item_id") or ""),
+                                                    "status": STATUS_PEDIDO.get(str(o.get("order_status") or ""), "")}
+        except Exception as exc:  # e um extra: sem ele a mensagem ainda e coletada
+            logger.warning("[%s] Nao consegui os pedidos recentes: %s", self.loja, exc)
+        self._pedidos = (time.monotonic(), por_comprador)
+        return por_comprador
+
+    def _enriquecer(self, contexto: dict, comprador: str = "", shop_da_conversa: str = "") -> None:
+        """Preenche produto/foto/link a partir do cartao de produto ou de pedido da conversa; sem cartao,
+        usa o pedido mais recente do comprador (so se existirem)."""
+        if not contexto.get("item_id") and not contexto.get("order_sn") and comprador:
+            pedido = self._pedidos_por_comprador().get(str(comprador))
+            if pedido and pedido["item_id"]:
+                contexto["item_id"] = pedido["item_id"]
+                contexto.setdefault("shop_id", shop_da_conversa)
+                if pedido["status"] and not contexto.get("entrega"):
+                    contexto["entrega"] = {"ultima_atualizacao": "Pedido " + pedido["status"]}
         item_id, shop_id = contexto.get("item_id"), contexto.get("shop_id", "")
         if not item_id and contexto.get("order_sn"):
             try:
@@ -174,7 +220,7 @@ class ColetorShopee:
             mensagens = self.cliente.obter_mensagens_conversa(str(conversa.get("conversation_id")))
             entrada = montar_entrada(self.loja, conversa, mensagens)
             if entrada:
-                self._enriquecer(entrada.contexto)
+                self._enriquecer(entrada.contexto, entrada.destinatario, str(conversa.get("shop_id") or ""))
                 entradas.append(entrada)
         return entradas
 
