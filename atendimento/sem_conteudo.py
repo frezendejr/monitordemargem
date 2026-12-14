@@ -17,7 +17,7 @@ CATEGORIA = "sem_conteudo"
 CANAIS_COM_RESPOSTA_PADRAO = ("shopee", "ml_mensagem")  # pergunta publica do ML sempre tem texto
 
 RESPOSTA = (
-    "Olá, tudo bem? Recebemos o seu contato, mas a mensagem chegou sem a sua dúvida. "
+    "Olá, tudo bem? Seja bem-vindo(a) à AMOSHOES! Recebemos o seu contato, mas a mensagem chegou sem a sua dúvida. "
     "Escreva aqui no chat o que você precisa sobre o produto ou o pedido que respondemos o quanto antes."
 )
 

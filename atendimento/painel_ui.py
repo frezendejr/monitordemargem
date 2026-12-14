@@ -262,6 +262,11 @@ def _fila(repo, usuario: dict, config: Config) -> None:
     st.caption(f"Recebida {_ha(recebida)}")
     if m["status"] == "erro":
         st.error(servico.explicar_erro_envio(m.get("erro"))[0])
+        if "message_is_censored" in (m.get("erro") or ""):
+            suspeitas = servico.palavras_nunca_aceitas(repo, usuario, m.get("resposta_final") or m.get("rascunho") or "", m["canal"])
+            if suspeitas:
+                st.warning("Palavras deste texto que a Shopee ainda não aceitou em nenhuma resposta anterior (as suspeitas): "
+                           + ", ".join(suspeitas[:12]))
     if ctx.get("foto") or ctx.get("produto"):
         col_foto, col_info = st.columns([1, 2])
         if ctx.get("foto"):

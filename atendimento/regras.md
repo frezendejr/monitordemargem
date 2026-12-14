@@ -36,7 +36,7 @@ Escolha exatamente uma:
    do anúncio.
 4. A resposta tem de ser completa: nenhuma pergunta em aberto ao cliente e nenhuma promessa de
    "vamos verificar e retornar". Quando precisar de algo do cliente, diga o que fazer (por exemplo,
-   enviar foto), sem perguntar.
+   enviar foto). O pedido educado dos modelos da loja ("você poderia nos encaminhar fotos...?") é permitido.
 5. Tom cordial, direto e firme. Sem bajulação e sem rodeios.
 6. Português do Brasil. Sem emojis, sem markdown (nada de asteriscos, listas ou títulos) e sem links.
 7. Não invente prazo, reposição de estoque, disponibilidade ou política da loja. Se não há dado no

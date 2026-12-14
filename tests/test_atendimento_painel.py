@@ -608,3 +608,16 @@ def test_erro_de_mensagem_censurada_pela_shopee_vira_orientacao_para_reescrever(
 
     texto, descartar = explicar_erro_envio('ShopeeApiError: 491 {"error":"message_is_censored","message":"Message is censored due to blacklist keywords."}')
     assert "palavra" in texto and "aprove de novo" in texto and descartar is False
+
+
+def test_palavras_suspeitas_sao_as_que_nunca_apareceram_em_respostas_enviadas():
+    from atendimento.painel_servico import palavras_nunca_aceitas
+
+    repo = RepoMemoria()
+    for i, texto in enumerate(["Olá, tudo bem? Agradecemos pelo interesse em nosso produto!", "Seu pedido está em preparação para envio."]):
+        repo.inserir_mensagem({"canal": "shopee", "conta": "s", "ref_externa": str(i), "ultima_msg_id": str(i), "texto_cliente": "x",
+                               "status": "enviada", "resposta_final": texto})
+    usuario = {"usuario": "maria"}
+    assert palavras_nunca_aceitas(repo, usuario, "Agradecemos o interesse. Vamos registrar a necessidade do pedido", "shopee") == \
+        ["vamos", "registrar", "necessidade"]
+    assert palavras_nunca_aceitas(repo, usuario, "qualquer texto novo", "ml_pergunta") == []  # sem historico no canal: nao chuta

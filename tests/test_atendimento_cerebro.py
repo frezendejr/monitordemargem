@@ -289,3 +289,10 @@ def test_rastreio_do_pedido_entra_no_prompt_e_as_regras_mandam_nota_vazia_quando
     assert "<rastreio_do_pedido>" not in montar_mensagem("shopee", {}, "oi")
     regras = ARQUIVO_REGRAS.read_text(encoding="utf-8")
     assert "deve ficar VAZIA" in regras and "## Rastreio do pedido" in regras
+
+
+def test_regras_carregadas_incluem_os_modelos_sac_da_loja_e_o_prompt_usa_tudo():
+    r = carregar_regras()
+    assert "Tom e linguagem da loja" in r and "Agradecemos pela compreensão!" in r and "estorno do Pix" in r
+    assert "Nada de setas" in r and "Central de Ajuda >" in r  # ensina o que evitar
+    assert "Tom e linguagem da loja" not in carregar_regras(ARQUIVO_REGRAS)  # com caminho, le so o arquivo pedido

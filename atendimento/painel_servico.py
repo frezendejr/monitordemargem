@@ -265,6 +265,30 @@ _BLOQUEIOS_ML = {
 }
 
 
+def palavras_nunca_aceitas(repo, usuario: dict | None, texto: str, canal: str, limite: int = 500) -> list[str]:
+    """Palavras do texto que NAO aparecem em nenhuma resposta ja enviada com sucesso neste canal: as suspeitas quando a
+    plataforma barra uma mensagem por palavra proibida (ela nao diz qual). Vazio se nao ha historico para comparar."""
+    import unicodedata
+
+    exigir_login(usuario)
+
+    def palavras(s: str) -> list[str]:
+        sem_acento = unicodedata.normalize("NFKD", s or "").encode("ascii", "ignore").decode("ascii").lower()
+        return re.findall(r"[a-z]{4,}", sem_acento)
+
+    aceitas = set()
+    for m in repo.listar_mensagens(["enviada", "enviada_auto"], limite, recentes=True):
+        if m["canal"] == canal and m.get("resposta_final"):
+            aceitas.update(palavras(m["resposta_final"]))
+    if not aceitas:
+        return []
+    vistas: list[str] = []
+    for original, norm in zip(re.findall(r"[A-Za-zÀ-ÿ]{4,}", texto or ""), palavras(texto)):
+        if norm not in aceitas and original.lower() not in vistas:
+            vistas.append(original.lower())
+    return vistas
+
+
 def explicar_erro_envio(erro: str | None) -> tuple[str, bool]:
     """(texto para a equipe, True se reenviar nao adianta e o certo e descartar)."""
     erro = erro or ""
@@ -273,8 +297,7 @@ def explicar_erro_envio(erro: str | None) -> tuple[str, bool]:
             return texto + " Resolva pela reclamação no próprio Mercado Livre e use Descartar aqui.", True
     if "message_is_censored" in erro:
         return ("A Shopee barrou esta mensagem por conter uma palavra da lista proibida dela (a Shopee não diz qual). "
-                "Reescreva com outras palavras (evite termos como cancelar, reembolso, devolução, contato externo) "
-                "e aprove de novo."), False
+                "Deixe o texto mais curto e simples, no estilo dos modelos da loja, e aprove de novo."), False
     if "blocked_" in erro:
         return "O Mercado Livre bloqueou o chat desta compra (reclamação, reembolso ou bloqueio do comprador). Resolva no próprio Mercado Livre e use Descartar aqui.", True
     return f"Falha no envio: {erro or 'erro desconhecido'}. Revise e aprove de novo para reenviar.", False

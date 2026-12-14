@@ -25,6 +25,7 @@ from atendimento.modelos import CATEGORIAS, CATEGORIAS_DO_MODELO, LIMITE_CARACTE
 logger = logging.getLogger(__name__)
 
 ARQUIVO_REGRAS = Path(__file__).with_name("regras.md")
+ARQUIVO_MODELOS_SAC = Path(__file__).with_name("modelos_sac.md")  # tom e modelos de resposta da loja
 MAX_EXEMPLOS_POR_CATEGORIA = 4
 MAX_TOKENS = 4000  # inclui o raciocinio do modelo; a resposta ao cliente e curta
 CONFIANCA_MAXIMA_FORA_DO_LIMITE = 0.3
@@ -64,7 +65,11 @@ class Analise:
 # ---------------------------------------------------------------- prompt
 
 def carregar_regras(caminho: Path | None = None) -> str:
-    return (caminho or ARQUIVO_REGRAS).read_text(encoding="utf-8")
+    """Regras + modelos de resposta da loja. Com `caminho` (testes), le so aquele arquivo."""
+    regras = (caminho or ARQUIVO_REGRAS).read_text(encoding="utf-8")
+    if caminho is None and ARQUIVO_MODELOS_SAC.exists():
+        regras = regras.rstrip("\n") + "\n\n" + ARQUIVO_MODELOS_SAC.read_text(encoding="utf-8")
+    return regras
 
 
 def montar_exemplos(repo, canal: str) -> str:
