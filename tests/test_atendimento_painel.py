@@ -549,3 +549,16 @@ def test_botao_apagar_e_escrever_a_minha_limpa_o_campo_e_pede_resposta(app):
     app.text_area[0].set_value("Minha resposta do zero.")
     app.run()
     assert any("SUA versão" in e.value for e in app.success)
+
+
+def test_aba_usuarios_cria_com_exigir_troca_e_senha_nova_do_admin_remarca_ou_limpa():
+    repo = repo_com_usuario()
+    repo.atualizar_usuario("maria", admin=True)
+    admin = repo.obter_usuario("maria")
+    salvar_usuario = __import__("atendimento.painel_servico", fromlist=["x"]).salvar_usuario
+    salvar_usuario(repo, admin, "carlos", "Carlos", "provisoria-123", None, True, False, False, exigir_troca=True)
+    assert repo.obter_usuario("carlos")["trocar_senha"] is True
+    salvar_usuario(repo, admin, "carlos", "Carlos", "outra-senha-123", None, True, False, False, exigir_troca=False)
+    assert repo.obter_usuario("carlos")["trocar_senha"] is False
+    salvar_usuario(repo, admin, "ana", "Ana", "senha-da-ana-123", None, True, False, False)  # sem pedir: nao grava o campo
+    assert "trocar_senha" not in repo.obter_usuario("ana")

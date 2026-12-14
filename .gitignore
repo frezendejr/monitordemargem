@@ -12,3 +12,5 @@ __pycache__/
 .pytest_cache/
 .venv/
 .streamlit/secrets.toml
+
+acessos_primeiro_acesso*.txt

@@ -111,3 +111,83 @@ def test_trocar_senha_tem_o_mesmo_freio_do_login():
             trocar_senha(repo, "junior", "errada-errada-1", "nova-senha-123", "nova-senha-123", limite=limite)
     with pytest.raises(ErroSenha, match="Muitas tentativas"):
         trocar_senha(repo, "junior", "senha-forte-123", "nova-senha-123", "nova-senha-123", limite=limite)
+
+
+# ---------------------------------------------------------------- primeiro acesso (senha provisoria)
+
+def _repo_com_provisoria(senha="prov-isoria-1"):
+    repo = RepoMemoria()
+    repo.salvar_usuario("carlos", "Carlos", hash_senha(senha), None, False, trocar_senha=True)
+    return repo
+
+
+def test_definir_primeira_senha_tira_a_marca_e_a_provisoria_deixa_de_funcionar():
+    from atendimento.auth import autenticar, definir_primeira_senha
+
+    repo = _repo_com_provisoria()
+    assert autenticar(repo, "carlos", "prov-isoria-1")["trocar_senha"] is True
+    definir_primeira_senha(repo, "carlos", "minha-senha-nova", "minha-senha-nova")
+    assert autenticar(repo, "carlos", "prov-isoria-1") is None
+    assert autenticar(repo, "carlos", "minha-senha-nova")["trocar_senha"] is False
+
+
+def test_definir_primeira_senha_recusa_igual_a_provisoria_curta_confirmacao_errada_e_conta_normal():
+    from atendimento.auth import ErroSenha, definir_primeira_senha
+
+    repo = _repo_com_provisoria()
+    for nova, conf, trecho in (("prov-isoria-1", "prov-isoria-1", "diferente"), ("curta", "curta", "pelo menos 8"),
+                               ("minha-senha-nova", "outra-coisa-12", "confirmação")):
+        with pytest.raises(ErroSenha, match=trecho):
+            definir_primeira_senha(repo, "carlos", nova, conf)
+    assert repo.obter_usuario("carlos")["trocar_senha"] is True
+    repo.atualizar_usuario("carlos", trocar_senha=False)
+    with pytest.raises(ErroSenha, match="não precisa"):
+        definir_primeira_senha(repo, "carlos", "minha-senha-nova", "minha-senha-nova")
+
+
+def test_gerar_acessos_cria_com_marca_nao_mexe_em_quem_existe_e_redefine_so_com_flag():
+    from atendimento.auth import autenticar
+    from gerar_acessos_iniciais import login_do_nome, preparar, texto_para_enviar
+
+    repo = _repo()  # 'junior' ja existe
+    acessos, avisos = preparar(repo, ["Carlos", "João Silva", "Junior", "Zé"], {"carlos"}, None, False, gerar=iter(["aaaa-bbbb-cccc", "dddd-eeee-ffff"]).__next__)
+    assert [a["login"] for a in acessos] == ["carlos", "joao"] and len(avisos) == 2  # Junior existe, 'Zé' vira 'ze' (curto)
+    assert repo.obter_usuario("carlos")["trocar_senha"] and repo.obter_usuario("carlos")["acesso_monitor"]
+    assert not repo.obter_usuario("joao")["acesso_monitor"] and not repo.obter_usuario("joao")["admin"]
+    assert autenticar(repo, "carlos", "aaaa-bbbb-cccc") and autenticar(repo, "junior", "senha-forte-123")  # junior intacto
+    acessos, _ = preparar(repo, ["Junior"], set(), "provisoria-123", True)
+    assert repo.obter_usuario("junior")["trocar_senha"] and autenticar(repo, "junior", "provisoria-123")
+    assert login_do_nome("João Silva") == "joao" and "carlos" in texto_para_enviar("Carlos", "carlos", "x")
+
+
+def test_senha_provisoria_gerada_e_facil_de_digitar_e_diferente_a_cada_vez():
+    from gerar_acessos_iniciais import gerar_senha_provisoria
+
+    senhas = {gerar_senha_provisoria() for _ in range(50)}
+    assert len(senhas) == 50
+    assert all(len(s) == 14 and set(s) <= set("abcdefghjkmnpqrstuvwxyz23456789-") for s in senhas)
+
+
+def test_tela_obrigatoria_de_primeiro_acesso_bloqueia_ate_criar_a_senha(tmp_path):
+    from streamlit.testing.v1 import AppTest
+    import sys, types
+
+    repo = _repo_com_provisoria()
+    sys.modules["_repo_primeiro"] = types.SimpleNamespace(repo=repo)
+
+    def app():
+        import sys as _s
+        import streamlit as st
+        from atendimento import minha_conta
+        repo = _s.modules["_repo_primeiro"].repo
+        st.session_state.setdefault("u", repo.obter_usuario("carlos"))
+        minha_conta.exigir_primeiro_acesso(st, repo, st.session_state["u"], "x", "u")
+        st.write("CONTEUDO LIBERADO")
+
+    at = AppTest.from_function(app, default_timeout=30).run()
+    assert not at.markdown or all("CONTEUDO LIBERADO" not in m.value for m in at.markdown)
+    at.text_input[0].set_value("minha-senha-nova")
+    at.text_input[1].set_value("minha-senha-nova")
+    at.button[0].click().run()
+    assert any("CONTEUDO LIBERADO" in m.value for m in at.markdown)
+    assert repo.obter_usuario("carlos")["trocar_senha"] is False

@@ -150,4 +150,24 @@ def trocar_senha(repo, usuario: str, atual: str, nova: str, confirmacao: str, li
         raise ErroSenha(str(exc)) from exc
     if not confere:
         raise ErroSenha("A senha atual está incorreta.")
-    repo.atualizar_usuario(normalizar_usuario(usuario), senha_hash=novo_hash)
+    campos = {"senha_hash": novo_hash}
+    if confere.get("trocar_senha"):  # so manda o campo se a coluna existe e esta marcada
+        campos["trocar_senha"] = False
+    repo.atualizar_usuario(normalizar_usuario(usuario), **campos)
+
+
+def definir_primeira_senha(repo, usuario: str, nova: str, confirmacao: str) -> None:
+    """Primeiro acesso: troca a senha provisoria por uma que so a pessoa conhece e tira a marca 'trocar_senha'.
+    A pessoa acabou de entrar com a provisoria, entao ela nao e pedida de novo."""
+    registro = repo.obter_usuario(normalizar_usuario(usuario))
+    if not registro or not registro.get("trocar_senha"):
+        raise ErroSenha("Esta conta não precisa criar uma senha agora.")
+    if nova != confirmacao:
+        raise ErroSenha("A confirmação não é igual à nova senha.")
+    try:
+        novo_hash = hash_senha(nova)
+    except SenhaFraca as exc:
+        raise ErroSenha(str(exc)) from exc
+    if verificar_senha(nova, registro["senha_hash"]):
+        raise ErroSenha("Escolha uma senha diferente da provisória que você recebeu.")
+    repo.atualizar_usuario(normalizar_usuario(usuario), senha_hash=novo_hash, trocar_senha=False)

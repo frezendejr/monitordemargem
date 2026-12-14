@@ -61,6 +61,8 @@ def exigir_login(st, config) -> dict:
     repo = RepoSupabase(url, chave)
     logado = sessao.abrir_sessao(st, repo, COOKIE, chave, lambda u: pode_monitor(u, permitidos), CHAVE_SESSAO)
     if logado:
+        minha_conta.exigir_primeiro_acesso(st, repo, logado, chave, CHAVE_SESSAO)
+        logado = st.session_state.get(CHAVE_SESSAO, logado)
         with st.sidebar:
             st.caption(f"Logado: {logado.get('nome') or logado['usuario']}")
             if pode_atendimento(logado):

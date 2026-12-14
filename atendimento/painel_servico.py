@@ -185,7 +185,7 @@ _LOGIN_VALIDO = re.compile(r"^[a-z0-9._-]{3,30}$")
 
 
 def salvar_usuario(repo, usuario: dict | None, login: str, nome: str, senha: str | None, telefone: str | None,
-                   atendimento: bool, monitor: bool, admin: bool, ativo: bool = True) -> str:
+                   atendimento: bool, monitor: bool, admin: bool, ativo: bool = True, exigir_troca: bool = False) -> str:
     """Cria (senha obrigatoria) ou edita (senha em branco = mantem). Devolve o que foi feito, em texto."""
     eu = _admin_atual(repo, usuario)
     login = normalizar_usuario(login)
@@ -204,6 +204,11 @@ def salvar_usuario(repo, usuario: dict | None, login: str, nome: str, senha: str
     if existente is None and not senha:
         raise ErroAcao("Defina uma senha para o novo usuario")
     campos = dict(acesso_atendimento=atendimento, acesso_monitor=monitor, admin=admin)
+    if existente is None or senha:  # senha definida pelo administrador: pode exigir que a pessoa crie a propria
+        if exigir_troca:
+            campos["trocar_senha"] = True
+        elif existente is not None and "trocar_senha" in existente:
+            campos["trocar_senha"] = False
     try:
         if existente is None or senha:
             repo.salvar_usuario(login, nome.strip(), hash_senha(senha) if senha else existente["senha_hash"], tel,

@@ -279,11 +279,12 @@ def _usuarios(repo, usuario: dict) -> None:
         c_monitor = st.checkbox("Acessa o monitor de margem", value=bool((atual or {}).get("acesso_monitor")))
         c_admin = st.checkbox("Administra usuários", value=bool((atual or {}).get("admin")))
         c_ativo = st.checkbox("Ativo", value=(atual or {}).get("ativo", True))
+        c_troca = st.checkbox("Exigir que a pessoa crie a própria senha no primeiro acesso (vale quando você define uma senha)", value=True)
         enviado = st.form_submit_button("Salvar", type="primary", use_container_width=True)
     if enviado:
         try:
             st.session_state["aviso_usuarios"] = servico.salvar_usuario(
-                repo, usuario, login, nome, senha, telefone, c_atend, c_monitor, c_admin, c_ativo)
+                repo, usuario, login, nome, senha, telefone, c_atend, c_monitor, c_admin, c_ativo, c_troca)
         except servico.ErroAcao as exc:
             st.error(str(exc))
         else:
@@ -320,6 +321,9 @@ def renderizar(repo, config: Config | None = None) -> None:
     if not usuario:
         _tela_login(repo)
         return
+    if segredo:
+        minha_conta.exigir_primeiro_acesso(st, repo, usuario, segredo, CHAVE_USUARIO)
+        usuario = st.session_state.get(CHAVE_USUARIO, usuario)
     config = config or Config.do_ambiente()
     topo = st.columns([3, 2, 1] if pode_monitor(usuario) else [3, 1])
     topo[0].markdown(f"Olá, **{usuario.get('nome') or usuario['usuario']}**")

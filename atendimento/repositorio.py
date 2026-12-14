@@ -62,7 +62,7 @@ def _validar_modo(categoria: str, modo: str) -> None:
         raise ValueError('A categoria "outro" sempre revisa e nunca pode ser promovida')
 
 
-CAMPOS_ACESSO = ("acesso_atendimento", "acesso_monitor", "admin")
+CAMPOS_ACESSO = ("acesso_atendimento", "acesso_monitor", "admin", "trocar_senha")
 CAMPOS_EDITAVEIS = CAMPOS_ACESSO + ("ativo", "nome", "telefone", "avisar", "senha_hash")
 
 
