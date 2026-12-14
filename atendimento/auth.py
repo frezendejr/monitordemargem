@@ -125,3 +125,29 @@ def pode_monitor(usuario: dict, permitidos_nos_secrets: frozenset[str] = frozens
 
 def e_admin(usuario: dict | None) -> bool:
     return bool(usuario and usuario.get("admin"))
+
+
+class ErroSenha(ValueError):
+    """Motivo (em portugues, para mostrar na tela) de a troca de senha nao ter sido feita."""
+
+
+def trocar_senha(repo, usuario: str, atual: str, nova: str, confirmacao: str, limite: LimiteTentativas | None = None) -> None:
+    """Troca a senha do proprio usuario. Confere a senha atual (com o mesmo freio de tentativas do login).
+    Os logins que duram dos outros aparelhos deixam de valer (o token carrega uma impressao da senha)."""
+    if not atual:
+        raise ErroSenha("Digite a senha atual.")
+    if nova != confirmacao:
+        raise ErroSenha("A confirmação não é igual à nova senha.")
+    if nova == atual:
+        raise ErroSenha("A nova senha precisa ser diferente da atual.")
+    try:
+        novo_hash = hash_senha(nova)
+    except SenhaFraca as exc:
+        raise ErroSenha(str(exc)) from exc
+    try:
+        confere = autenticar(repo, usuario, atual, limite)
+    except LoginBloqueado as exc:
+        raise ErroSenha(str(exc)) from exc
+    if not confere:
+        raise ErroSenha("A senha atual está incorreta.")
+    repo.atualizar_usuario(normalizar_usuario(usuario), senha_hash=novo_hash)

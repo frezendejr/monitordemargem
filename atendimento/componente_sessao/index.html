@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"></head><body style="margin:0"><script>
+// Componente do Streamlit sem dependencias: guarda/le/apaga o token de login NESTE navegador (cookie + localStorage)
+// e devolve o que achou para o Python. Roda na mesma origem do app, entao nao depende do que o servidor recebe.
+function enviar(tipo, dados) {
+  window.parent.postMessage(Object.assign({isStreamlitMessage: true, type: tipo}, dados), "*");
+}
+function lerCookie(nome) {
+  var achou = document.cookie.split("; ").filter(function (c) { return c.indexOf(nome + "=") === 0; })[0];
+  return achou ? decodeURIComponent(achou.slice(nome.length + 1)) : "";
+}
+function gravar(nome, valor, dias) {
+  document.cookie = nome + "=" + valor + "; max-age=" + (dias * 86400) + "; path=/; SameSite=Lax; Secure";
+  try { localStorage.setItem(nome, valor); } catch (e) {}
+}
+function apagar(nome) {
+  document.cookie = nome + "=; max-age=0; path=/; SameSite=Lax; Secure";
+  try { localStorage.removeItem(nome); } catch (e) {}
+}
+var ultimo = null;
+window.addEventListener("message", function (ev) {
+  if (!ev.data || ev.data.type !== "streamlit:render") return;
+  var a = ev.data.args || {}, v = "";
+  try {
+    if (a.apagar) apagar(a.nome);
+    if (a.gravar) gravar(a.nome, a.gravar, a.dias || 30);
+    if (!a.apagar) {
+      v = lerCookie(a.nome);
+      if (!v) { try { v = localStorage.getItem(a.nome) || ""; } catch (e) { v = ""; } }
+    }
+  } catch (e) { v = ""; }
+  if (v !== ultimo) { ultimo = v; enviar("streamlit:setComponentValue", {value: {v: v}, dataType: "json"}); }
+  enviar("streamlit:setFrameHeight", {height: 0});
+});
+enviar("streamlit:componentReady", {apiVersion: 1});
+</script></body></html>

@@ -8,14 +8,24 @@ from datetime import datetime, timezone
 import streamlit as st
 
 from atendimento import painel_servico as servico
-from atendimento import sessao
-from atendimento.auth import LoginBloqueado, autenticar, e_admin, pode_atendimento
+from atendimento import minha_conta, sessao
+from atendimento.auth import LoginBloqueado, autenticar, e_admin, pode_atendimento, pode_monitor
 from atendimento.config import Config
 from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES
 from atendimento.prazo import horas_desde
 
 CHAVE_USUARIO = "usuario_painel"
 COOKIE = "atendimento_sessao"
+URL_MONITOR = "https://monitordemargem-afepjmvuzhafr7hgpfqzsg.streamlit.app/"  # monitor de margem (outro app)
+
+
+def _url_monitor() -> str:
+    import os
+
+    try:
+        return str(st.secrets["MONITOR_URL"]) or URL_MONITOR  # opcional nos Secrets, se o endereco mudar
+    except Exception:
+        return os.environ.get("MONITOR_URL") or URL_MONITOR
 NOME_CANAL = {"shopee": "Shopee", "ml_pergunta": "ML · pergunta pública", "ml_mensagem": "ML · mensagem"}
 NOME_STATUS = {"enviada": "Enviada", "enviada_auto": "Enviada (automática)", "descartada": "Descartada", "aprovada": "Aprovada (enviando)"}
 
@@ -56,7 +66,7 @@ def _ha(iso: str | None) -> str:
 
 def _tela_login(repo) -> None:
     st.title("Atendimento")
-    st.caption("Acesso restrito à equipe.")
+    st.caption("Acesso restrito à equipe. O mesmo usuário e senha valem para o monitor de margem.")
     with st.form("login"):
         usuario = st.text_input("Usuário")
         senha = st.text_input("Senha", type="password")
@@ -78,6 +88,8 @@ def _tela_login(repo) -> None:
     st.session_state[CHAVE_USUARIO] = logado
     if lembrar:
         sessao.lembrar_login(st, repo, logado["usuario"], getattr(repo, "key", "") or "")
+    else:
+        sessao.nao_lembrar(st)
     st.rerun()
 
 
@@ -300,27 +312,26 @@ def _historico(repo, usuario: dict) -> None:
 def renderizar(repo, config: Config | None = None) -> None:
     st.set_page_config(page_title="Atendimento", page_icon="💬", layout="centered")
     st.markdown(_CSS, unsafe_allow_html=True)
-    usuario = st.session_state.get(CHAVE_USUARIO)
     segredo = getattr(repo, "key", "") or ""
-    if not usuario and segredo:  # cookie de um acesso anterior neste navegador
-        do_cookie = sessao.usuario_do_cookie(st, repo, COOKIE, segredo)
-        if do_cookie and pode_atendimento(do_cookie):
-            usuario = st.session_state[CHAVE_USUARIO] = do_cookie
+    if segredo:
+        usuario = sessao.abrir_sessao(st, repo, COOKIE, segredo, pode_atendimento, CHAVE_USUARIO)
+    else:  # sem a chave de servico (so nos testes) nao ha login que dura
+        usuario = st.session_state.get(CHAVE_USUARIO)
     if not usuario:
-        if st.session_state.pop("apagar_cookie", None):
-            sessao.apagar_cookie(st, COOKIE)
         _tela_login(repo)
         return
-    token = st.session_state.pop("gravar_cookie", None)
-    if token:
-        sessao.gravar_cookie(st, COOKIE, token)
     config = config or Config.do_ambiente()
-    topo = st.columns([3, 1])
+    topo = st.columns([3, 2, 1] if pode_monitor(usuario) else [3, 1])
     topo[0].markdown(f"Olá, **{usuario.get('nome') or usuario['usuario']}**")
-    if topo[1].button("Sair"):
+    if pode_monitor(usuario):
+        topo[1].link_button("📊 Monitor", sessao.url_com_passagem(st, repo, _url_monitor(), usuario["usuario"], segredo),
+                            use_container_width=True)
+    if topo[-1].button("Sair"):
         st.session_state.pop(CHAVE_USUARIO, None)
         sessao.esquecer_login(st)
         st.rerun()
+    if segredo:
+        minha_conta.caixa_trocar_senha(st, repo, usuario, segredo)
     telas = ["Fila", "Ensinar", "Treino", "Histórico"] + (["Usuários"] if e_admin(usuario) else [])
     tela = st.radio("Tela", telas, horizontal=True, label_visibility="collapsed")
     if tela == "Fila":

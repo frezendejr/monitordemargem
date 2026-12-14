@@ -63,7 +63,7 @@ def _validar_modo(categoria: str, modo: str) -> None:
 
 
 CAMPOS_ACESSO = ("acesso_atendimento", "acesso_monitor", "admin")
-CAMPOS_EDITAVEIS = CAMPOS_ACESSO + ("ativo", "nome", "telefone", "avisar")
+CAMPOS_EDITAVEIS = CAMPOS_ACESSO + ("ativo", "nome", "telefone", "avisar", "senha_hash")
 
 
 def _validar_campos_usuario(campos: dict, permitidos: tuple[str, ...]) -> None:

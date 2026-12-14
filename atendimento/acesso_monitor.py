@@ -55,34 +55,26 @@ def exigir_login(st, config) -> dict:
         st.title("Margem Grupo Amo")
         st.error("O login do monitor ainda não está configurado (falta SUPABASE_SERVICE_ROLE_KEY nos Secrets).")
         st.stop()
-    from atendimento import sessao
+    from atendimento import minha_conta, sessao
     from atendimento.repositorio import RepoSupabase
 
     repo = RepoSupabase(url, chave)
-    logado = st.session_state.get(CHAVE_SESSAO)
-    if not logado:  # cookie de um acesso anterior neste navegador
-        do_cookie = sessao.usuario_do_cookie(st, repo, COOKIE, chave)
-        if do_cookie and pode_monitor(do_cookie, permitidos):
-            logado = st.session_state[CHAVE_SESSAO] = do_cookie
-    if logado and pode_monitor(logado, permitidos):
-        token = st.session_state.pop("gravar_cookie", None)
-        if token:
-            sessao.gravar_cookie(st, COOKIE, token)
+    logado = sessao.abrir_sessao(st, repo, COOKIE, chave, lambda u: pode_monitor(u, permitidos), CHAVE_SESSAO)
+    if logado:
         with st.sidebar:
             st.caption(f"Logado: {logado.get('nome') or logado['usuario']}")
             if pode_atendimento(logado):
-                st.link_button("💬 Atendimento", _url_atendimento(config), use_container_width=True)
+                st.link_button("💬 Atendimento", sessao.url_com_passagem(st, repo, _url_atendimento(config), logado["usuario"], chave),
+                               use_container_width=True)
+            minha_conta.caixa_trocar_senha(st, repo, logado, chave)
             if st.button("Sair"):
                 st.session_state.pop(CHAVE_SESSAO, None)
                 sessao.esquecer_login(st)
                 st.rerun()
         return logado
-    st.session_state.pop(CHAVE_SESSAO, None)
-    if st.session_state.pop("apagar_cookie", None):
-        sessao.apagar_cookie(st, COOKIE)
 
     st.title("Margem Grupo Amo")
-    st.caption("Acesso restrito.")
+    st.caption("Acesso restrito. O mesmo usuário e senha valem para o atendimento.")
     with st.form("login_monitor"):
         usuario = st.text_input("Usuário")
         senha = st.text_input("Senha", type="password")
@@ -96,5 +88,7 @@ def exigir_login(st, config) -> dict:
             st.session_state[CHAVE_SESSAO] = logado
             if lembrar:
                 sessao.lembrar_login(st, repo, logado["usuario"], chave)
+            else:
+                sessao.nao_lembrar(st)
             st.rerun()
     st.stop()
