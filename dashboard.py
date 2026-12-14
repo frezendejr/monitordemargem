@@ -284,8 +284,14 @@ _COR_SAUDE = {"ok": "#1f9d55", "atencao": "#e8890c", "falhou": "#d64545", "sem_d
 def _renderizar_saude_compacta() -> None:
     """Faixa compacta (uma 'pilula' por conta) para o topo da visao geral. Nao derruba a pagina se a tabela faltar."""
     import html
+    import importlib
 
-    from atendimento.saude import chip_da_conta
+    from atendimento import saude as modulo_saude
+
+    # No Streamlit Cloud o processo antigo pode manter na memoria a versao anterior do modulo (sem o codigo novo)
+    if not hasattr(modulo_saude, "chip_da_conta"):
+        modulo_saude = importlib.reload(modulo_saude)
+    chip_da_conta = modulo_saude.chip_da_conta
 
     try:
         contas = _saude_contas_em_cache()
