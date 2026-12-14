@@ -271,6 +271,10 @@ def explicar_erro_envio(erro: str | None) -> tuple[str, bool]:
     for codigo, texto in _BLOQUEIOS_ML.items():
         if codigo in erro:
             return texto + " Resolva pela reclamação no próprio Mercado Livre e use Descartar aqui.", True
+    if "message_is_censored" in erro:
+        return ("A Shopee barrou esta mensagem por conter uma palavra da lista proibida dela (a Shopee não diz qual). "
+                "Reescreva com outras palavras (evite termos como cancelar, reembolso, devolução, contato externo) "
+                "e aprove de novo."), False
     if "blocked_" in erro:
         return "O Mercado Livre bloqueou o chat desta compra (reclamação, reembolso ou bloqueio do comprador). Resolva no próprio Mercado Livre e use Descartar aqui.", True
     return f"Falha no envio: {erro or 'erro desconhecido'}. Revise e aprove de novo para reenviar.", False

@@ -601,3 +601,10 @@ def test_administrador_libera_assunto_para_responder_sozinho_e_outros_nao(app):
     assert app.repo.obter_modos()["entrega_prazo"] == "auto"
     with pytest.raises(ValueError):
         liberar_automatico(app.repo, {"usuario": "junior", "admin": True}, "outro")
+
+
+def test_erro_de_mensagem_censurada_pela_shopee_vira_orientacao_para_reescrever():
+    from atendimento.painel_servico import explicar_erro_envio
+
+    texto, descartar = explicar_erro_envio('ShopeeApiError: 491 {"error":"message_is_censored","message":"Message is censored due to blacklist keywords."}')
+    assert "palavra" in texto and "aprove de novo" in texto and descartar is False
