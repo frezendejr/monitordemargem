@@ -167,6 +167,30 @@ def avaliar_shopee(loja: str, desempenho: dict) -> dict:
             "resumo": ". ".join(partes) or "Sem dados", "metricas": metricas}
 
 
+def chip_da_conta(registro: dict) -> tuple[str, str]:
+    """(titulo, detalhe) curtos para a pilula do painel compacto."""
+    mk, conta = registro["marketplace"], registro["conta"]
+    numero = str(conta).rsplit("_", 1)[-1]
+    titulo = f"{'Mercado Livre' if mk == MERCADO_LIVRE else 'Shopee'} {numero}"
+    metricas = registro.get("metricas") or []
+    nivel = registro.get("nivel")
+    if mk == MERCADO_LIVRE:
+        cor = (registro.get("reputacao") or "sem reputação").lower()
+        piores = [m for m in metricas if m["situacao"] != OK]
+        if piores:
+            m = max(piores, key=lambda x: GRAVIDADE[x["situacao"]])
+            return titulo, f"{cor} · {m['nome'].lower()} {m['texto_valor'].split(' (')[0]}"
+        return titulo, f"{cor} · tudo certo" if nivel == OK else cor
+    indicado = [m for m in metricas if m["grupo"] == "Vendedor Indicado" and m["situacao"] != OK]
+    if indicado:
+        m = max(indicado, key=lambda x: GRAVIDADE[x["situacao"]])
+        return titulo, f"Indicado: {m['nome'].lower()} {m['texto_valor']}"
+    fora = [m for m in metricas if m["situacao"] == FALHOU]
+    if fora:
+        return titulo, f"Indicado em dia · {fora[0]['nome'].lower()} fora da meta"
+    return titulo, "Indicado em dia" if nivel != SEM_DADOS else "sem dados"
+
+
 # ------------------------------------------------------------------ coleta, comparacao e aviso
 def coletar(config, fabrica_ml=None, fabrica_shopee=None) -> tuple[list[dict], list[str]]:
     """Um retrato por conta. Conta que falhou na coleta fica de fora (o retrato antigo permanece) e vai em `erros`."""

@@ -68,18 +68,3 @@ def test_apos_24h_calcula_janela_das_ultimas_24h_e_faixa_poisson():
 def test_sem_vendas_nao_quebra():
     r = calcular_controle(pd.DataFrame(columns=["sku"]), 3180, LIBERACAO, LIBERACAO + timedelta(hours=3))
     assert r.unidades == 0 and r.dias_estoque is None and r.por_canal.empty
-
-
-def test_resumo_traz_meta_margem_canal_e_estoque():
-    from minibike_controle import resumo_controle
-
-    agora = LIBERACAO + timedelta(days=10)
-    itens = pd.DataFrame(
-        [_item("amazon", f"a{i}", "minibike-c1-dba", LIBERACAO + timedelta(hours=1 + i * 4), margem=40) for i in range(50)]
-        + [_item("shopee_1", f"s{i}", "minibikevickylab", LIBERACAO + timedelta(hours=2 + i * 5), margem=10) for i in range(10)]
-    )
-    r = calcular_controle(itens, 3180, LIBERACAO, agora)
-    texto = "\n".join(resumo_controle(r, 5, agora))
-    assert "Meta batida" in texto and "meta de 5" in texto
-    assert "60 unidades" in texto and "amazon" in texto and "Estoque" in texto and "3.120" in texto
-    assert "Abaixo da meta" in "\n".join(resumo_controle(r, 30, agora))

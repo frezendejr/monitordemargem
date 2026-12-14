@@ -120,3 +120,11 @@ def test_conta_que_falha_na_coleta_vai_para_erros_e_nao_apaga_o_retrato_antigo()
     r = saude.executar(config, repo, None, fabrica_ml=fabrica)
     assert r["contas"] == 1 and "meli_conta_2" in r["erros"][0] and "token vencido" in r["erros"][0]
     assert [x["conta"] for x in repo.obter_saude()] == ["meli_conta_1"]
+
+
+def test_chip_da_conta_resume_em_uma_linha():
+    ml = saude.avaliar_ml("meli_conta_1", ML_CONTA_1)
+    assert saude.chip_da_conta(ml) == ("Mercado Livre 1", "verde · canceladas por você 0,61%")
+    assert saude.chip_da_conta(saude.avaliar_ml("meli_conta_4", ML_TUDO_BEM)) == ("Mercado Livre 4", "verde · tudo certo")
+    titulo, detalhe = saude.chip_da_conta(saude.avaliar_shopee("shopee_1", SHOPEE_1))
+    assert titulo == "Shopee 1" and detalhe.startswith("Indicado: anúncios falsificados excluídos 1")

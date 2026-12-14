@@ -25,7 +25,7 @@ import requests
 import streamlit as st
 from dotenv import load_dotenv
 
-from minibike_controle import FUSO_BRASILIA, calcular_controle, resumo_controle
+from minibike_controle import FUSO_BRASILIA, calcular_controle
 from precificacao import (
     MARKETPLACES,
     Entrada,
@@ -273,6 +273,45 @@ def carregar_saude_contas() -> list[dict]:
 _SITUACAO_SAUDE = {"ok": ("🟢", "Tudo certo"), "atencao": ("🟠", "Atenção"), "falhou": ("🔴", "Em risco"), "sem_dados": ("⚪", "Sem dados")}
 
 
+@st.cache_data(ttl=300, show_spinner=False)
+def _saude_contas_em_cache() -> list[dict]:
+    return carregar_saude_contas()
+
+
+_COR_SAUDE = {"ok": "#1f9d55", "atencao": "#e8890c", "falhou": "#d64545", "sem_dados": "#6b7280"}
+
+
+def _renderizar_saude_compacta() -> None:
+    """Faixa compacta (uma 'pilula' por conta) para o topo da visao geral. Nao derruba a pagina se a tabela faltar."""
+    import html
+
+    from atendimento.saude import chip_da_conta
+
+    try:
+        contas = _saude_contas_em_cache()
+    except Exception:
+        return
+    if not contas:
+        return
+    contas = sorted(contas, key=lambda c: (c["marketplace"], c["conta"]))
+    pilulas = []
+    for c in contas:
+        titulo, detalhe = chip_da_conta(c)
+        cor = _COR_SAUDE.get(c["nivel"], _COR_SAUDE["sem_dados"])
+        pilulas.append(
+            f'<div style="flex:1 1 150px;min-width:150px;border-left:5px solid {cor};background:{cor}1f;'
+            f'border-radius:6px;padding:5px 10px;line-height:1.25">'
+            f'<div style="font-weight:700;font-size:0.9rem">{html.escape(titulo)}</div>'
+            f'<div style="font-size:0.75rem;opacity:.85">{html.escape(detalhe)}</div></div>'
+        )
+    st.markdown(
+        '<div style="font-weight:700;margin:2px 0 4px">🩺 Saúde das contas '
+        '<span style="font-weight:400;font-size:0.75rem;opacity:.7">· detalhes na aba "Saúde das contas"</span></div>'
+        '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px">' + "".join(pilulas) + "</div>",
+        unsafe_allow_html=True,
+    )
+
+
 def _renderizar_aba_saude(contas: list[dict]) -> None:
     from atendimento.saude import nome_da_conta
 
@@ -390,7 +429,6 @@ def _renderizar_controle_minibike(itens_todos: pd.DataFrame) -> None:
     """Unidades/margem do minibike por marketplace + dias de estoque. Independe
     dos filtros de periodo/canal da barra lateral (e controle de lancamento,
     acompanha desde a liberacao)."""
-    espaco_resumo = st.container()  # resumo ANTES do controle; preenchido abaixo, depois do calculo
     st.subheader("🚴 Controle — Minibike")
     with st.expander("⚙️ Parâmetros (estoque recebido, liberação pra venda e meta)"):
         c1, c2, c3, c4 = st.columns(4)
@@ -404,11 +442,6 @@ def _renderizar_controle_minibike(itens_todos: pd.DataFrame) -> None:
     if r.unidades == 0:
         st.info("Nenhuma venda do minibike desde a liberação.")
         return
-
-    with espaco_resumo.container(border=True):
-        st.markdown("**📋 Resumo do minibike**")
-        for linha in resumo_controle(r, meta, datetime.now(FUSO_BRASILIA)):
-            st.markdown(linha)
 
     margem_total = float(r.por_canal.loc[r.por_canal["canal"] == "TOTAL", "margem"].iloc[0])
     k1, k2, k3, k4, k5, k6 = st.columns(6)
@@ -1928,6 +1961,7 @@ with aba_visao:
                 "pausar o anúncio. Por enquanto só alerta, não pausa nada sozinho."
             )
 
+    _renderizar_saude_compacta()
     _renderizar_controle_minibike(itens)
 
     st.subheader("Faturamento e margem por marketplace")
