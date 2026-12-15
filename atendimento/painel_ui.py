@@ -12,7 +12,7 @@ from atendimento import painel_servico as servico
 from atendimento import minha_conta, sessao
 from atendimento.auth import LoginBloqueado, autenticar, e_admin, pode_atendimento, pode_monitor
 from atendimento.config import Config
-from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES
+from atendimento.modelos import CATEGORIAS, LIMITE_CARACTERES, categorias_do
 from atendimento.prazo import horas_desde
 
 CHAVE_USUARIO = "usuario_painel"
@@ -39,6 +39,7 @@ ROTULO_CATEGORIA = {
     "dano_transporte": "Chegou danificado",
     "defeito_produto": "Defeito no produto",
     "item_errado_troca": "Item errado ou troca",
+    "cancelamento_reembolso": "Cancelamento e reembolso",
     "agradecimento": "Agradecimento",
     "sem_conteudo": "Mensagem pronta do app (sem pergunta)",
     "outro": "Outro assunto (sempre revisar)",
@@ -60,6 +61,38 @@ textarea {font-size: 1.05rem !important;}
 .chip.canal {background: rgba(255,255,255,.12);} .chip.urgente {background: rgba(229,83,75,.25); color: #ff8a82;}
 .chip.prazo {background: rgba(245,166,35,.2); color: #f5a623;}
 </style>"""
+
+
+def _sincronizar_assuntos(repo) -> tuple[str, ...]:
+    """Assuntos atuais (fixos + criados pela equipe); guarda os nomes dos novos para as telas."""
+    try:
+        for e in repo.listar_categorias_extras():
+            ROTULO_CATEGORIA[e["categoria"]] = e["rotulo"]
+    except Exception:
+        pass
+    return categorias_do(repo)
+
+
+def _novo_assunto(repo, usuario: dict, chave_selecao: str, chave: str) -> None:
+    """Pequeno formulario para criar um assunto novo; ao criar, ele ja fica escolhido na lista `chave_selecao`."""
+    with st.expander("➕ Criar um assunto novo"):
+        nome = st.text_input("Nome do assunto (ex.: Cancelamento de pedido)", max_chars=40, key=f"novo_nome_{chave}")
+
+        def _criar():
+            try:
+                codigo = servico.criar_categoria(repo, usuario, st.session_state.get(f"novo_nome_{chave}", ""))
+            except servico.ErroAcao as exc:
+                st.session_state[f"novo_erro_{chave}"] = str(exc)
+                return
+            st.session_state.pop(f"novo_erro_{chave}", None)
+            ROTULO_CATEGORIA[codigo] = " ".join(st.session_state[f"novo_nome_{chave}"].split())
+            st.session_state[chave_selecao] = codigo
+            st.session_state[f"novo_nome_{chave}"] = ""
+
+        st.button("Criar e escolher este assunto", on_click=_criar, key=f"novo_ok_{chave}", disabled=not nome.strip())
+        if st.session_state.get(f"novo_erro_{chave}"):
+            st.error(st.session_state[f"novo_erro_{chave}"])
+        st.caption("O agente passa a usar este assunto e aprende dentro dele. Começa sempre em \"revisar\".")
 
 
 def _rotulo_categoria(cat: str) -> str:
@@ -321,10 +354,12 @@ def _fila(repo, usuario: dict, config: Config) -> None:
     for a in servico.avisos_do_texto(texto, m["canal"]):
         st.warning(a)
 
+    assuntos = _sincronizar_assuntos(repo)
     atual = m.get("categoria") or m.get("categoria_sugerida") or "outro"
-    categoria = st.selectbox("Assunto da mensagem (o agente aprende dentro deste assunto)", CATEGORIAS,
-                             index=CATEGORIAS.index(atual) if atual in CATEGORIAS else len(CATEGORIAS) - 1,
+    categoria = st.selectbox("Assunto da mensagem (o agente aprende dentro deste assunto)", assuntos,
+                             index=assuntos.index(atual) if atual in assuntos else len(assuntos) - 1,
                              format_func=_rotulo_categoria, key=f"cat_{m['id']}")
+    _novo_assunto(repo, usuario, f"cat_{m['id']}", f"msg{m['id']}")
     nivel, aprendizado = servico.situacao_do_aprendizado(m, texto, categoria)
     if nivel in ("editada", "categoria_trocada"):
         st.success("✏️ " + aprendizado)
@@ -415,8 +450,9 @@ def _ensinar(repo, usuario: dict) -> None:
         st.success(sucesso)
     versao = st.session_state.get("ensinar_v", 0)
     canal = st.radio("Canal", ["Shopee", "Mercado Livre"], horizontal=True, key=f"ens_canal_{versao}")
-    categorias = [c for c in CATEGORIAS if c != "outro"]
+    categorias = [c for c in _sincronizar_assuntos(repo) if c != "outro"]
     categoria = st.selectbox("Tipo de pergunta", categorias, format_func=_rotulo_categoria, key=f"ens_cat_{versao}")
+    _novo_assunto(repo, usuario, f"ens_cat_{versao}", f"ens{versao}")
     pergunta = st.text_area("Pergunta do cliente", height=90, key=f"ens_perg_{versao}")
     resposta = st.text_area("Resposta certa", height=170, key=f"ens_resp_{versao}")
     familia = "shopee" if canal == "Shopee" else "ml"
@@ -557,6 +593,7 @@ def renderizar(repo, config: Config | None = None) -> None:
         st.rerun()
     if segredo:
         minha_conta.caixa_trocar_senha(st, repo, usuario, segredo)
+    _sincronizar_assuntos(repo)  # nomes dos assuntos criados pela equipe, para todas as telas
     telas = TELAS + (["Usuários"] if e_admin(usuario) else [])
     tela = st.radio("Tela", telas, horizontal=True, label_visibility="collapsed")
     if tela == "Responder":

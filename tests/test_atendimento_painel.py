@@ -621,3 +621,75 @@ def test_palavras_suspeitas_sao_as_que_nunca_apareceram_em_respostas_enviadas():
     assert palavras_nunca_aceitas(repo, usuario, "Agradecemos o interesse. Vamos registrar a necessidade do pedido", "shopee") == \
         ["vamos", "registrar", "necessidade"]
     assert palavras_nunca_aceitas(repo, usuario, "qualquer texto novo", "ml_pergunta") == []  # sem historico no canal: nao chuta
+
+
+# ---------------------------------------------------------------- assuntos criados pela equipe
+
+def test_cancelamento_e_assunto_fixo_e_a_equipe_cria_novos():
+    from atendimento.modelos import CATEGORIAS
+
+    assert "cancelamento_reembolso" in CATEGORIAS
+    repo = RepoMemoria()
+    u = {"usuario": "ana", "nome": "Ana"}
+    codigo = srv.criar_categoria(repo, u, "  Troca de   Endereço! ")
+    assert codigo == "troca_de_endereco"
+    assert repo.categorias()[-2:] == ("sem_conteudo", "outro") and "troca_de_endereco" in repo.categorias()
+    assert repo.listar_categorias_extras()[0]["rotulo"] == "Troca de Endereço!"
+    with pytest.raises(srv.ErroAcao):
+        srv.criar_categoria(repo, u, "Troca de endereço")  # ja existe
+    with pytest.raises(srv.ErroAcao):
+        srv.criar_categoria(repo, u, "Outro")  # nome que bate com assunto fixo
+    with pytest.raises(srv.ErroAcao):
+        srv.criar_categoria(repo, u, "ab")
+    with pytest.raises(srv.AcessoNegado):
+        srv.criar_categoria(repo, None, "Qualquer coisa")
+
+
+def test_assunto_novo_vale_para_aprovar_ensinar_modo_e_treino():
+    repo = RepoMemoria()
+    u = {"usuario": "ana", "nome": "Ana", "admin": True}
+    codigo = srv.criar_categoria(repo, u, "Nota fiscal")
+    repo.inserir_mensagem({"canal": "shopee", "conta": "shopee_1", "ultima_msg_id": "1", "texto_cliente": "Preciso da NF", "rascunho": "Oi", "categoria": "outro"})
+    mid = next(iter(repo.mensagens))
+    srv.aprovar(repo, u, mid, "Enviamos a nota fiscal junto do pedido.", codigo)
+    assert repo.mensagens[mid]["categoria"] == codigo and repo.mensagens[mid]["editada"] is True
+    srv.ensinar(repo, u, "shopee", codigo, "Quero a nota fiscal", "Ela vai junto com o pedido.")
+    assert repo.obter_modos()[codigo] == "revisar"
+    assert codigo in {l["categoria"] for l in srv.resumo_treino(repo, u, types.SimpleNamespace(min_revisoes=20, taxa_aprovacao=0.9))}
+    srv.liberar_automatico(repo, u, codigo)
+    assert repo.obter_modos()[codigo] == "auto"
+
+
+def test_cerebro_envia_o_assunto_novo_ao_modelo_e_aceita_a_resposta():
+    from atendimento.cerebro import interpretar, montar_categorias_da_equipe, schema_saida
+
+    repo = RepoMemoria()
+    srv.criar_categoria(repo, {"usuario": "ana"}, "Nota fiscal")
+    assert "nota_fiscal: Nota fiscal" in montar_categorias_da_equipe(repo)
+    assert "nota_fiscal" in schema_saida(repo.categorias())["properties"]["categoria"]["enum"]
+    assert "sem_conteudo" not in schema_saida(repo.categorias())["properties"]["categoria"]["enum"]
+    bruto = '{"categoria":"nota_fiscal","resposta":"A nota vai junto.","confianca":0.9,"nota_interna":""}'
+    assert interpretar(bruto, "shopee", repo.categorias()).categoria == "nota_fiscal"
+    assert interpretar(bruto, "shopee").categoria == "outro"  # sem a lista nova, continua sendo desconhecida
+
+
+def test_tela_cria_assunto_novo_ja_escolhe_e_aprova_com_ele(app):
+    app.text_input[0].set_value("maria")
+    app.text_input[1].set_value("senha-boa-123")
+    app.button[0].click()
+    app.run()
+    assert any("Criar um assunto novo" in e.label for e in app.expander)
+    campo = next(t for t in app.text_input if "Nome do assunto" in t.label)
+    campo.set_value("Cancelamento de pedido")
+    app.run()
+    next(b for b in app.button if b.label == "Criar e escolher este assunto").click()
+    app.run()
+    assert [e["rotulo"] for e in app.repo.listar_categorias_extras()] == ["Cancelamento de pedido"]
+    seletor = next(s for s in app.selectbox if "Assunto da mensagem" in s.label)
+    assert seletor.value == "cancelamento_de_pedido"  # ja ficou escolhido
+    app.text_area[0].set_value("Quem faz o estorno é a plataforma; acompanhe em Meus Pedidos.")
+    app.run()
+    next(b for b in app.button if "Enviar minha resposta" in b.label).click()
+    app.run()
+    m = app.repo.obter_mensagem(1)
+    assert m["status"] == "aprovada" and m["categoria"] == "cancelamento_de_pedido"

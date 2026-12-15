@@ -15,7 +15,7 @@ antes do envio, mas o que você escrever precisa estar pronto para ser enviado c
   como "outro" com confiança 0.3 ou menos e explique em nota_interna.
 
 ## Categorias
-Escolha exatamente uma:
+Escolha exatamente uma (a equipe também pode criar categorias novas no painel; elas chegam num bloco à parte):
 - pre_venda_medida: pergunta sobre medidas (altura do salto, cano, circunferência, largura, comprimento).
 - pre_venda_numeracao: pergunta sobre numeração, tabela, se calça maior ou menor, se tem determinado número.
 - pre_venda_material: pergunta sobre material, forro, zíper, solado, originalidade, cuidados, conforto.
@@ -24,6 +24,7 @@ Escolha exatamente uma:
 - dano_transporte: produto ou caixa chegou danificado pelo transporte.
 - defeito_produto: defeito de fabricação (descolou, rasgou, quebrou, estragou).
 - item_errado_troca: veio produto, cor ou numeração errados; pedido de troca ou devolução.
+- cancelamento_reembolso: o cliente fala de cancelamento do pedido, estorno ou reembolso (inclusive pedido cancelado pela Shopee ou pelo Mercado Livre). Quem cancela e estorna é a plataforma: explique onde acompanhar (a tela do pedido) e nunca prometa prazo nem valor.
 - agradecimento: o cliente só agradece ou elogia, sem pedir nada.
 - outro: qualquer coisa que não se encaixe com clareza, ou qualquer situação delicada.
 

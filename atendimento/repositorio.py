@@ -9,12 +9,14 @@ mensagem do cliente nunca vira dois registros.
 from __future__ import annotations
 
 import os
+import time
 from datetime import datetime, timezone
 from typing import Protocol
 
 import requests
 
 from atendimento.modelos import (
+    juntar_categorias,
     CATEGORIA_NUNCA_AUTO,
     CATEGORIAS,
     MODO_INICIAL,
@@ -47,6 +49,9 @@ class Repositorio(Protocol):
     def inserir_exemplo(self, categoria: str, canal: str | None, pergunta: str, resposta: str, origem: str) -> None: ...
     def contar_exemplos(self, origem: str | None = None) -> int: ...
     def obter_modos(self) -> dict[str, str]: ...
+    def categorias(self) -> tuple[str, ...]: ...
+    def listar_categorias_extras(self) -> list[dict]: ...
+    def criar_categoria_extra(self, categoria: str, rotulo: str, autor: str) -> None: ...
     def definir_modo(self, categoria: str, modo: str) -> None: ...
     def contagens_treino(self) -> dict[str, dict[str, int]]: ...
     def obter_usuario(self, usuario: str) -> dict | None: ...
@@ -57,8 +62,8 @@ class Repositorio(Protocol):
     def desativar_usuario(self, usuario: str) -> None: ...
 
 
-def _validar_modo(categoria: str, modo: str) -> None:
-    if categoria not in CATEGORIAS:
+def _validar_modo(categoria: str, modo: str, validas=CATEGORIAS) -> None:
+    if categoria not in validas:
         raise ValueError(f"Categoria desconhecida: {categoria}")
     if modo not in MODOS:
         raise ValueError(f"Modo invalido: {modo}")
@@ -82,8 +87,8 @@ def _validar_status(status: str) -> None:
         raise ValueError(f"Status invalido: {status}")
 
 
-def _validar_exemplo(categoria: str, canal: str | None, origem: str) -> None:
-    if categoria not in CATEGORIAS:
+def _validar_exemplo(categoria: str, canal: str | None, origem: str, validas=CATEGORIAS) -> None:
+    if categoria not in validas:
         raise ValueError(f"Categoria desconhecida: {categoria}")
     if canal not in (None, "shopee", "ml"):
         raise ValueError(f"Canal de exemplo invalido: {canal}")
@@ -196,7 +201,7 @@ class RepoMemoria:
         return [dict(e) for e in itens[:limite]]
 
     def inserir_exemplo(self, categoria: str, canal: str | None, pergunta: str, resposta: str, origem: str) -> None:
-        _validar_exemplo(categoria, canal, origem)
+        _validar_exemplo(categoria, canal, origem, self._validas(categoria))
         self._seq_ex += 1
         self.exemplos.append({
             "id": self._seq_ex, "categoria": categoria, "canal": canal, "pergunta": pergunta,
@@ -206,12 +211,30 @@ class RepoMemoria:
     def contar_exemplos(self, origem: str | None = None) -> int:
         return sum(1 for e in self.exemplos if origem is None or e["origem"] == origem)
 
+    def _validas(self, categoria: str) -> tuple[str, ...]:
+        """Categorias aceitas; so consulta as criadas pela equipe quando a categoria nao e uma das fixas."""
+        return CATEGORIAS if categoria in CATEGORIAS else self.categorias()
+
+    # --- categorias criadas pela equipe
+    def listar_categorias_extras(self) -> list[dict]:
+        return [dict(c) for c in getattr(self, "extras", [])]
+
+    def criar_categoria_extra(self, categoria: str, rotulo: str, autor: str) -> None:
+        if not hasattr(self, "extras"):
+            self.extras = []
+        if any(c["categoria"] == categoria for c in self.extras):
+            raise ValueError("Esse assunto ja existe")
+        self.extras.append({"categoria": categoria, "rotulo": rotulo, "criado_por": autor, "criado_em": agora_iso()})
+
+    def categorias(self) -> tuple[str, ...]:
+        return juntar_categorias(c["categoria"] for c in self.listar_categorias_extras())
+
     # --- modos
     def obter_modos(self) -> dict[str, str]:
-        return {c: self.modos.get(c, MODO_INICIAL.get(c, "revisar")) for c in CATEGORIAS}
+        return {c: self.modos.get(c, MODO_INICIAL.get(c, "revisar")) for c in self.categorias()}
 
     def definir_modo(self, categoria: str, modo: str) -> None:
-        _validar_modo(categoria, modo)
+        _validar_modo(categoria, modo, self._validas(categoria))
         self.modos[categoria] = modo
 
     def contagens_treino(self) -> dict[str, dict[str, int]]:
@@ -362,7 +385,7 @@ class RepoSupabase:
         return linhas[:limite]
 
     def inserir_exemplo(self, categoria: str, canal: str | None, pergunta: str, resposta: str, origem: str) -> None:
-        _validar_exemplo(categoria, canal, origem)
+        _validar_exemplo(categoria, canal, origem, self._validas(categoria))
         r = self.http.post(
             f"{self.url}/rest/v1/atendimento_exemplos",
             json={"categoria": categoria, "canal": canal, "pergunta": pergunta, "resposta": resposta, "origem": origem},
@@ -376,13 +399,43 @@ class RepoSupabase:
             params["origem"] = f"eq.{origem}"
         return len(self._get("atendimento_exemplos", params))
 
+    def _validas(self, categoria: str) -> tuple[str, ...]:
+        """Categorias aceitas; so consulta as criadas pela equipe quando a categoria nao e uma das fixas."""
+        return CATEGORIAS if categoria in CATEGORIAS else self.categorias()
+
+    # --- categorias criadas pela equipe (lista em cache por 60 s; sem a tabela, so as fixas)
+    def listar_categorias_extras(self) -> list[dict]:
+        agora = time.monotonic()
+        guardado = getattr(self, "_cache_extras", None)
+        if guardado and agora - guardado[0] < 60:
+            return guardado[1]
+        try:
+            linhas = self._get("atendimento_categorias", {"select": "*", "order": "criado_em.asc", "limit": 200})
+        except Exception:
+            linhas = []
+        self._cache_extras = (agora, linhas)
+        return linhas
+
+    def criar_categoria_extra(self, categoria: str, rotulo: str, autor: str) -> None:
+        r = self.http.post(
+            f"{self.url}/rest/v1/atendimento_categorias",
+            json={"categoria": categoria, "rotulo": rotulo, "criado_por": autor}, headers=self._h(), timeout=20,
+        )
+        if r.status_code == 409:
+            raise ValueError("Esse assunto ja existe")
+        r.raise_for_status()
+        self._cache_extras = None
+
+    def categorias(self) -> tuple[str, ...]:
+        return juntar_categorias(c["categoria"] for c in self.listar_categorias_extras())
+
     # --- modos
     def obter_modos(self) -> dict[str, str]:
         salvos = {l["categoria"]: l["modo"] for l in self._get("atendimento_modos", {"select": "categoria,modo"})}
-        return {c: salvos.get(c, MODO_INICIAL.get(c, "revisar")) for c in CATEGORIAS}
+        return {c: salvos.get(c, MODO_INICIAL.get(c, "revisar")) for c in self.categorias()}
 
     def definir_modo(self, categoria: str, modo: str) -> None:
-        _validar_modo(categoria, modo)
+        _validar_modo(categoria, modo, self._validas(categoria))
         r = self.http.post(
             f"{self.url}/rest/v1/atendimento_modos?on_conflict=categoria",
             json={"categoria": categoria, "modo": modo, "atualizado_em": agora_iso()},

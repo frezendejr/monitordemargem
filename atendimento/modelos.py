@@ -13,6 +13,7 @@ CATEGORIAS = (
     "dano_transporte",
     "defeito_produto",
     "item_errado_troca",
+    "cancelamento_reembolso",
     "agradecimento",
     "sem_conteudo",  # so por codigo (atendimento/sem_conteudo.py): botao de chat / saudacao, sem pergunta
     "outro",
@@ -20,6 +21,26 @@ CATEGORIAS = (
 CATEGORIA_NUNCA_AUTO = "outro"  # sempre revisa, nunca e promovida
 CATEGORIAS_SO_CODIGO = ("sem_conteudo",)  # o modelo nunca escolhe; quem detecta e o codigo
 CATEGORIAS_DO_MODELO = tuple(c for c in CATEGORIAS if c not in CATEGORIAS_SO_CODIGO)
+
+
+def juntar_categorias(extras) -> tuple[str, ...]:
+    """Categorias fixas + as criadas pela equipe (antes de sem_conteudo/outro, que ficam no fim)."""
+    fixas = [c for c in CATEGORIAS if c not in ("sem_conteudo", "outro")]
+    novas = [e for e in extras if e not in CATEGORIAS and e not in fixas]
+    return tuple(fixas + novas + ["sem_conteudo", "outro"])
+
+
+def categorias_do(repo) -> tuple[str, ...]:
+    """Categorias validas segundo o repositorio (com as criadas no painel); sem suporte, so as fixas."""
+    f = getattr(repo, "categorias", None)
+    if f is None:
+        return CATEGORIAS
+    try:
+        return tuple(f())
+    except Exception:  # tabela ainda nao criada / rede: segue com as fixas
+        return CATEGORIAS
+
+
 # Modo de uma categoria que nunca foi salva no banco (o padrao das demais e "revisar").
 MODO_INICIAL = {"sem_conteudo": "auto"}
 

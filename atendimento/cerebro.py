@@ -20,7 +20,15 @@ from pathlib import Path
 from atendimento import checagens
 from atendimento.config import Config
 from atendimento.historico import mais_parecidos
-from atendimento.modelos import CATEGORIAS, CATEGORIAS_DO_MODELO, LIMITE_CARACTERES, PRIORIDADE_ORIGEM, familia_canal
+from atendimento.modelos import (
+    CATEGORIAS,
+    CATEGORIAS_DO_MODELO,
+    CATEGORIAS_SO_CODIGO,
+    LIMITE_CARACTERES,
+    PRIORIDADE_ORIGEM,
+    categorias_do,
+    familia_canal,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +49,26 @@ SCHEMA_SAIDA = {
     "required": ["categoria", "resposta", "confianca", "nota_interna"],
     "additionalProperties": False,
 }
+
+def schema_saida(categorias) -> dict:
+    """SCHEMA_SAIDA com as categorias atuais (fixas + criadas pela equipe no painel)."""
+    schema = {**SCHEMA_SAIDA, "properties": {**SCHEMA_SAIDA["properties"]}}
+    schema["properties"]["categoria"] = {"type": "string", "enum": [c for c in categorias if c not in CATEGORIAS_SO_CODIGO]}
+    return schema
+
+
+def montar_categorias_da_equipe(repo) -> str:
+    """Bloco do prompt com as categorias que a equipe criou (o modelo nao as conhece pelas regras)."""
+    try:
+        extras = repo.listar_categorias_extras()
+    except Exception:
+        return ""
+    if not extras:
+        return ""
+    linhas = [f"- {e['categoria']}: {e['rotulo']}" for e in extras]
+    return ("<categorias_criadas_pela_equipe>\nAlem das categorias das regras, a equipe criou estas. Use-as quando o assunto da "
+            "mensagem for esse:\n" + "\n".join(linhas) + "\n</categorias_criadas_pela_equipe>")
+
 
 _NOME_CANAL = {
     "shopee": "Shopee (chat com o comprador)",
@@ -75,7 +103,7 @@ def carregar_regras(caminho: Path | None = None) -> str:
 def montar_exemplos(repo, canal: str) -> str:
     """Ate 4 exemplos por categoria, so do canal (ou sem canal). Ordem: editado > aprovado > seed."""
     blocos: list[str] = []
-    for categoria in CATEGORIAS:
+    for categoria in categorias_do(repo):
         exemplos = repo.listar_exemplos(categoria, canal, limite=MAX_EXEMPLOS_POR_CATEGORIA)
         for e in exemplos:
             blocos.append(
@@ -165,7 +193,7 @@ def _confianca(valor) -> float:
     return max(0.0, min(1.0, c))
 
 
-def interpretar(texto: str, canal: str) -> Analise:
+def interpretar(texto: str, canal: str, categorias=CATEGORIAS) -> Analise:
     """Transforma o texto do modelo em Analise. JSON invalido -> 'outro' com confianca 0."""
     dado = _extrair_json(texto)
     if dado is None:
@@ -173,7 +201,7 @@ def interpretar(texto: str, canal: str) -> Analise:
     categoria = dado.get("categoria")
     nota = str(dado.get("nota_interna") or "").strip()
     confianca = _confianca(dado.get("confianca"))
-    if categoria not in CATEGORIAS:
+    if categoria not in categorias:
         nota = (nota + " " if nota else "") + f"Categoria desconhecida devolvida pelo modelo: {categoria!r}."
         categoria, confianca = "outro", 0.0
     resposta = str(dado.get("resposta") or "").strip()
@@ -217,7 +245,7 @@ class Cerebro:
         if not guardado or agora - guardado[0] > 600:
             todos: list[dict] = []
             try:
-                for categoria in CATEGORIAS:
+                for categoria in categorias_do(self.repo):
                     todos += self.repo.listar_exemplos(categoria, canal, limite=300)
             except Exception as exc:  # sem exemplos parecidos ainda da pra responder
                 logger.warning("Nao consegui listar exemplos: %s", exc)
@@ -233,10 +261,14 @@ class Cerebro:
 
     def analisar(self, canal: str, contexto: dict | None, texto_cliente: str) -> Analise:
         regras = self._regras if self._regras is not None else carregar_regras()
+        categorias = categorias_do(self.repo)
         sistema = [
             {"type": "text", "text": regras},
             {"type": "text", "text": montar_exemplos(self.repo, canal)},
         ]
+        da_equipe = montar_categorias_da_equipe(self.repo)
+        if da_equipe:
+            sistema.append({"type": "text", "text": da_equipe})
         try:
             resp = self.cliente.messages.create(
                 model=self.config.modelo,
@@ -244,14 +276,14 @@ class Cerebro:
                 system=sistema,
                 messages=[{"role": "user", "content": montar_mensagem(
                     canal, contexto, texto_cliente, self._parecidos(canal, texto_cliente), self._notas(contexto))}],
-                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": SCHEMA_SAIDA}},
+                output_config={"effort": "medium", "format": {"type": "json_schema", "schema": schema_saida(categorias)}},
             )
         except Exception as exc:  # rede, chave, limite de uso...
             raise ErroCerebro(f"{type(exc).__name__}: {exc}") from exc
         if getattr(resp, "stop_reason", None) == "refusal":
             return Analise("outro", "", 0.0, "O modelo recusou responder esta mensagem.", (checagens.VAZIA,))
         texto = next((b.text for b in resp.content if getattr(b, "type", "") == "text"), "")
-        return interpretar(texto, canal)
+        return interpretar(texto, canal, categorias)
 
 
 # ---------------------------------------------------------------- teste manual

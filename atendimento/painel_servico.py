@@ -5,10 +5,11 @@ tela consegue alterar dado sem passar pela checagem."""
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from atendimento import checagens
 from atendimento.auth import SenhaFraca, e_admin, hash_senha, normalizar_telefone, normalizar_usuario
-from atendimento.modelos import CATEGORIA_NUNCA_AUTO, CATEGORIAS, LIMITE_CARACTERES
+from atendimento.modelos import CATEGORIA_NUNCA_AUTO, CATEGORIAS, LIMITE_CARACTERES, categorias_do
 from atendimento.repositorio import agora_iso
 
 
@@ -70,7 +71,7 @@ def aprovar(repo, usuario: dict | None, id_: int, texto_final: str, categoria_fi
     limite = LIMITE_CARACTERES[m["canal"]]
     if len(texto) > limite:
         raise ErroAcao(f"A resposta tem {len(texto)} caracteres e o limite deste canal e {limite}")
-    if categoria_final not in CATEGORIAS:
+    if categoria_final not in categorias_do(repo):
         raise ErroAcao("Categoria invalida")
     editada = texto != (m.get("rascunho") or "").strip() or categoria_final != (m.get("categoria_sugerida") or m.get("categoria"))
     repo.atualizar_mensagem(
@@ -119,7 +120,7 @@ def liberar_automatico(repo, usuario: dict | None, categoria: str) -> None:
     usuario = exigir_login(usuario)
     if not usuario.get("admin"):
         raise AcessoNegado("So o administrador libera uma categoria para responder sozinha")
-    if categoria == CATEGORIA_NUNCA_AUTO or categoria not in CATEGORIAS:
+    if categoria == CATEGORIA_NUNCA_AUTO or categoria not in categorias_do(repo):
         raise ErroAcao("Esta categoria nunca responde sozinha")
     repo.definir_modo(categoria, "auto")
 
@@ -129,7 +130,7 @@ def resumo_treino(repo, usuario: dict | None, config) -> list[dict]:
     exigir_login(usuario)
     modos, contagens = repo.obter_modos(), repo.contagens_treino()
     linhas = []
-    for cat in CATEGORIAS:
+    for cat in categorias_do(repo):
         c = contagens.get(cat, {"revisoes": 0, "sem_edicao": 0})
         taxa = c["sem_edicao"] / c["revisoes"] if c["revisoes"] else None
         linhas.append({
@@ -177,13 +178,35 @@ def fila(repo, usuario: dict | None) -> list[dict]:
     return listar_fila(repo)
 
 
+def criar_categoria(repo, usuario: dict | None, rotulo: str) -> str:
+    """Qualquer pessoa logada cria um assunto novo (ex.: 'Cancelamento de pedido'). Devolve o codigo dele.
+    Comeca em 'revisar' como todos os outros; o agente passa a usa-lo e a aprender dentro dele."""
+    usuario = exigir_login(usuario)
+    rotulo = " ".join((rotulo or "").split())
+    if not 3 <= len(rotulo) <= 40:
+        raise ErroAcao("Dê um nome de 3 a 40 letras para o assunto")
+    codigo = re.sub(r"[^a-z0-9]+", "_", unicodedata.normalize("NFKD", rotulo.lower()).encode("ascii", "ignore").decode()).strip("_")
+    if len(codigo) < 3 or codigo in CATEGORIAS:
+        raise ErroAcao("Esse nome já existe ou não é válido; escolha outro")
+    if codigo in categorias_do(repo):
+        raise ErroAcao("Esse assunto já existe: escolha-o na lista")
+    try:
+        repo.criar_categoria_extra(codigo, rotulo, usuario.get("usuario") or "")
+    except ValueError as exc:
+        raise ErroAcao(str(exc)) from exc
+    except Exception as exc:
+        raise ErroAcao("Não consegui criar o assunto. Falta rodar o SQL de categorias no Supabase? "
+                       f"({type(exc).__name__})") from exc
+    return codigo
+
+
 def ensinar(repo, usuario: dict | None, familia: str, categoria: str, pergunta: str, resposta: str) -> None:
     """A equipe escreve uma pergunta de cliente e a resposta certa; vira exemplo 'editado' (o que mais pesa no prompt).
     Nao envia nada a ninguem."""
     exigir_login(usuario)
     if familia not in ("shopee", "ml"):
         raise ErroAcao("Escolha Shopee ou Mercado Livre")
-    if categoria not in CATEGORIAS or categoria == "outro":
+    if categoria not in categorias_do(repo) or categoria == "outro":
         raise ErroAcao("Escolha uma categoria (nao vale 'outro')")
     pergunta, resposta = (pergunta or "").strip(), (resposta or "").strip()
     if not pergunta or not resposta:

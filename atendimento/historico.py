@@ -21,7 +21,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 
 from atendimento import checagens
-from atendimento.modelos import CATEGORIAS, CATEGORIAS_DO_MODELO, LIMITE_CARACTERES, familia_canal
+from atendimento.modelos import CATEGORIAS, CATEGORIAS_DO_MODELO, LIMITE_CARACTERES, categorias_do, familia_canal
 
 logger = logging.getLogger(__name__)
 
@@ -242,7 +242,7 @@ def _chave(familia: str, pergunta: str, resposta: str) -> tuple:
 
 def _existentes(repo) -> tuple[set, Counter, Counter]:
     chaves, repetidas, por_cat = set(), Counter(), Counter()
-    for cat in CATEGORIAS:
+    for cat in categorias_do(repo):
         vistos = {}
         for fam in ("shopee", "ml"):
             canal = "shopee" if fam == "shopee" else "ml_pergunta"
