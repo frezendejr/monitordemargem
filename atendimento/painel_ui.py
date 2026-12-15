@@ -249,6 +249,22 @@ def _faixa_da_fila(itens: list[dict], config: Config, dados: dict | None) -> Non
                 f'<div class="s">{urgente}</div>{resumo}</div>', unsafe_allow_html=True)
 
 
+def _treino_discreto(repo, usuario: dict, config: Config) -> None:
+    """Uma linha pequena e uma barra fina: quanto do treino do agente ja foi feito. Menos destaque que a fila."""
+    try:
+        e = servico.evolucao_treino(repo, usuario, config)
+    except Exception:
+        return
+    if not e["total"]:
+        return
+    prox = e["proximo"]
+    texto = f"🎓 Treino do agente: **{e['progresso']:.0%}** · {e['autonomos']} de {e['total']} assuntos já respondem sozinhos"
+    if prox:
+        texto += f" · próximo: {_rotulo_categoria(prox['categoria'])} ({prox['revisoes']} de {e['minimo']} revisões)"
+    st.progress(min(max(e["progresso"], 0.0), 1.0))
+    st.caption(texto)
+
+
 def _motivo_legivel(motivo: str) -> str:
     """Os motivos que o robo grava, em linguagem simples."""
     m = str(motivo)
@@ -275,6 +291,7 @@ def _fila(repo, usuario: dict, config: Config) -> None:
     except Exception:
         resumo_ind = None
     _faixa_da_fila(itens, config, resumo_ind)
+    _treino_discreto(repo, usuario, config)
     if not itens:
         st.button("Atualizar", use_container_width=True)
         _indicadores(repo, usuario)

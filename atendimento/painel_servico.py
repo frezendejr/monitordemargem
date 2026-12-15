@@ -9,7 +9,7 @@ import unicodedata
 
 from atendimento import checagens
 from atendimento.auth import SenhaFraca, e_admin, hash_senha, normalizar_telefone, normalizar_usuario
-from atendimento.modelos import CATEGORIA_NUNCA_AUTO, CATEGORIAS, LIMITE_CARACTERES, categorias_do
+from atendimento.modelos import CATEGORIA_NUNCA_AUTO, CATEGORIAS, CATEGORIAS_SO_CODIGO, LIMITE_CARACTERES, categorias_do
 from atendimento.repositorio import agora_iso
 
 
@@ -198,6 +198,20 @@ def criar_categoria(repo, usuario: dict | None, rotulo: str) -> str:
         raise ErroAcao("Não consegui criar o assunto. Falta rodar o SQL de categorias no Supabase? "
                        f"({type(exc).__name__})") from exc
     return codigo
+
+
+def evolucao_treino(repo, usuario: dict | None, config) -> dict:
+    """Um numero so para acompanhar o treino: progresso medio dos assuntos que podem ficar automaticos
+    (cada um vale revisoes/minimo, ate 100%; os ja liberados valem 100%). 'sem_conteudo' e 'outro' ficam de fora."""
+    linhas = [l for l in resumo_treino(repo, usuario, config) if l["promovivel"] and l["categoria"] not in CATEGORIAS_SO_CODIGO]
+    if not linhas:
+        return {"progresso": 0.0, "autonomos": 0, "total": 0, "proximo": None}
+    minimo = max(1, config.min_revisoes)
+    partes = [1.0 if l["modo"] == "auto" else min(l["revisoes"] / minimo, 1.0) for l in linhas]
+    candidatos = [l for l in linhas if l["modo"] != "auto" and l["revisoes"] > 0]
+    proximo = min(candidatos, key=lambda l: (l["faltam"], -(l["taxa"] or 0))) if candidatos else None
+    return {"progresso": sum(partes) / len(partes), "autonomos": sum(1 for l in linhas if l["modo"] == "auto"),
+            "total": len(linhas), "proximo": proximo, "minimo": minimo}
 
 
 def ensinar(repo, usuario: dict | None, familia: str, categoria: str, pergunta: str, resposta: str) -> None:

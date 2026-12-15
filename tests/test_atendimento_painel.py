@@ -693,3 +693,27 @@ def test_tela_cria_assunto_novo_ja_escolhe_e_aprova_com_ele(app):
     app.run()
     m = app.repo.obter_mensagem(1)
     assert m["status"] == "aprovada" and m["categoria"] == "cancelamento_de_pedido"
+
+
+def test_evolucao_do_treino_e_um_numero_so_e_aponta_o_proximo_assunto():
+    repo = RepoMemoria()
+    cfg = types.SimpleNamespace(min_revisoes=10, taxa_aprovacao=0.9)
+    u = {"usuario": "ana"}
+    e0 = srv.evolucao_treino(repo, u, cfg)
+    assert e0["progresso"] == 0 and e0["autonomos"] == 0 and e0["proximo"] is None and e0["total"] >= 9
+    for k in range(5):
+        i = msg(repo)
+        repo.atualizar_mensagem(i, status="enviada", categoria="entrega_prazo", categoria_sugerida="entrega_prazo", editada=False)
+    repo.definir_modo("agradecimento", "auto")
+    e = srv.evolucao_treino(repo, u, cfg)
+    assert e["autonomos"] == 1 and e["proximo"]["categoria"] == "entrega_prazo" and e["proximo"]["revisoes"] == 5
+    assert e["progresso"] == pytest.approx((1 + 0.5) / e["total"])  # agradecimento 100% + entrega 50%
+
+
+def test_tela_mostra_o_treino_discretamente(app):
+    app.text_input[0].set_value("maria")
+    app.text_input[1].set_value("senha-boa-123")
+    app.button[0].click()
+    app.run()
+    assert any("Treino do agente" in c.value for c in app.caption)
+    assert len(app.get("progress")) >= 1
