@@ -104,12 +104,12 @@ def test_familia_canal_e_limites():
 
 def test_config_do_ambiente_com_padroes_e_overrides():
     c = Config.do_ambiente({})
-    assert (c.modelo, c.intervalo_segundos, c.min_revisoes, c.taxa_aprovacao, c.confianca_minima) == ("claude-sonnet-5-5", 60, 20, 0.9, 0.8)
+    assert (c.modelo, c.intervalo_segundos, c.min_revisoes, c.taxa_aprovacao, c.confianca_minima) == ("claude-sonnet-5-5", 60, 10, 0.9, 0.8)
     assert c.shopee_ativo and c.ml_ativo and c.promocao_automatica
     c = Config.do_ambiente({"SHOPEE_ATIVO": "0", "MIN_REVISOES": "5", "CONFIANCA_MINIMA": "0.7", "MODELO": "x", "PROMOCAO_AUTOMATICA": "0"})
     assert not c.shopee_ativo and c.ml_ativo and not c.promocao_automatica
     assert (c.min_revisoes, c.confianca_minima, c.modelo) == (5, 0.7, "x")
-    assert Config.do_ambiente({"MIN_REVISOES": "abc"}).min_revisoes == 20  # invalido -> padrao
+    assert Config.do_ambiente({"MIN_REVISOES": "abc"}).min_revisoes == 10  # invalido -> padrao
 
 
 class _Resp:

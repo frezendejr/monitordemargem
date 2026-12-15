@@ -32,7 +32,7 @@ class Config:
     ml_ativo: bool = True
     ml_agent_user_id: str = ""  # ID do agente do ML Brasil (mensagens pos-venda mediadas)
     intervalo_segundos: int = 60
-    min_revisoes: int = 20
+    min_revisoes: int = 10
     taxa_aprovacao: float = 0.9
     confianca_minima: float = 0.8
     promocao_automatica: bool = True
@@ -55,7 +55,7 @@ class Config:
             ml_ativo=_bool(e.get("ML_ATIVO"), True),
             ml_agent_user_id=e.get("ML_AGENT_USER_ID", ""),
             intervalo_segundos=int(_num(e.get("INTERVALO_SEGUNDOS"), 60)),
-            min_revisoes=int(_num(e.get("MIN_REVISOES"), 20)),
+            min_revisoes=int(_num(e.get("MIN_REVISOES"), 10)),
             taxa_aprovacao=_num(e.get("TAXA_APROVACAO"), 0.9),
             confianca_minima=_num(e.get("CONFIANCA_MINIMA"), 0.8),
             promocao_automatica=_bool(e.get("PROMOCAO_AUTOMATICA"), True),

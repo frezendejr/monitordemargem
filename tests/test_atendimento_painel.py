@@ -183,7 +183,7 @@ def test_resumo_treino_e_historico():
         repo.atualizar_mensagem(i, status="enviada", editada=(k == 2))
     linhas = {l["categoria"]: l for l in srv.resumo_treino(repo, USER, CFG)}
     n = linhas["pre_venda_numeracao"]
-    assert (n["revisoes"], n["sem_edicao"], n["faltam"], round(n["taxa"], 2)) == (3, 2, 17, 0.67)
+    assert (n["revisoes"], n["sem_edicao"], n["faltam"], round(n["taxa"], 2)) == (3, 2, 7, 0.67)
     assert linhas["outro"]["promovivel"] is False and linhas["agradecimento"]["taxa"] is None
     ids = [m["id"] for m in srv.historico(repo, USER)]
     assert ids == sorted(ids, reverse=True)  # mais recentes primeiro
