@@ -425,7 +425,7 @@ em relacao ao que o codigo assumia originalmente:
   pedido com total e itens zerados - ele volta na busca por
   `dataAtualizacao` quando o Tiny atualiza o valor; e
   `monitor_cloud.recalcular_pedidos_sem_valor` rele no Tiny, a cada ciclo,
-  os pedidos ja gravados com receita 0 nos ultimos 7 dias e regrava com a
+  os pedidos ja gravados com receita 0 nos ultimos 60 dias e regrava com a
   conta certa assim que o valor aparece.
 
 ### Alertas: nao dependem de rede/credencial pra nao travar o monitor
