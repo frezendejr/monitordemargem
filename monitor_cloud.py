@@ -48,7 +48,7 @@ CONFIG_PATH_PADRAO = "config.yaml"
 
 # Quanto tempo pra tras recalcular_pedidos_sem_valor procura pedidos gravados
 # com receita 0 (gravados antes de existir a trava pedido_sem_valor).
-JANELA_RECALCULO_SEM_VALOR = timedelta(days=7)
+JANELA_RECALCULO_SEM_VALOR = timedelta(days=60)
 
 
 def carregar_config(caminho: str = CONFIG_PATH_PADRAO) -> dict:
