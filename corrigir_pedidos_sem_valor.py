@@ -14,6 +14,11 @@ A configuracao da Amazon fica aqui (CANAL_AMAZON) porque o secret CONFIG_YAML do
 GitHub e de setembro, anterior a tarifa DBA. Se imposto, comissao ou DBA mudarem no
 config.yaml da VM, mudar aqui tambem.
 
+Corrige so a venda (e imposto, comissao, frete e margem, que dependem dela). O CMV
+continua com o custo que o monitor gravou na hora da venda: custo mudado depois no
+dashboard so vale pros pedidos novos - pra recalcular os antigos com o custo de hoje
+existe o recalcular_margens.py.
+
 Sem --aplicar so mostra o que mudaria. Rodar de novo nao duplica nada: pedido
 corrigido deixa de ter receita 0 e sai da busca.
 
@@ -60,6 +65,33 @@ CANAL_AMAZON = {
 }
 
 
+def _custos_da_venda(pedidos: list[str]) -> dict[str, dict[str, float]]:
+    """{pedido: {sku: custo unitario}} como o monitor gravou na hora da venda."""
+    if not pedidos:
+        return {}
+    url = os.environ["SUPABASE_URL"].rstrip("/")
+    key = os.environ["SUPABASE_SERVICE_ROLE_KEY"]
+    resp = requests.get(
+        f"{url}/rest/v1/margin_monitor_itens",
+        params={
+            "select": "numero_pedido,sku,quantidade,cmv",
+            "conta_tiny": f"eq.{CONTA}",
+            "numero_pedido": f"in.({','.join(pedidos)})",
+        },
+        headers={"apikey": key, "Authorization": f"Bearer {key}"},
+        timeout=20,
+    )
+    resp.raise_for_status()
+
+    custos: dict[str, dict[str, float]] = {}
+    for linha in resp.json():
+        quantidade = float(linha["quantidade"] or 0)
+        cmv = float(linha["cmv"] or 0)
+        if quantidade and cmv:
+            custos.setdefault(str(linha["numero_pedido"]), {})[linha["sku"]] = cmv / quantidade
+    return custos
+
+
 def corrigir(cliente, custos: dict, canal_config: dict, aplicar: bool, pausa_s: float = PAUSA_S) -> dict:
     """Rele no Tiny cada pedido da Amazon gravado com receita 0 e, se o valor ja
     chegou, recalcula e (com aplicar) regrava. Devolve o resumo da rodada."""
@@ -69,6 +101,7 @@ def corrigir(cliente, custos: dict, canal_config: dict, aplicar: bool, pausa_s: 
         for linha in _pedidos_gravados_sem_valor(desde)
         if linha["conta_tiny"] == CONTA and linha["canal"] == CANAL
     ]
+    custos_da_venda = _custos_da_venda(pedidos)
     resumo = {"encontrados": len(pedidos), "corrigidos": 0, "sem_mudanca": 0, "falhas": 0}
 
     for i, id_tiny in enumerate(pedidos):
@@ -87,7 +120,8 @@ def corrigir(cliente, custos: dict, canal_config: dict, aplicar: bool, pausa_s: 
             resumo["sem_mudanca"] += 1
             continue
 
-        itens = cliente.montar_itens(pedido, custos)
+        # Custo da venda; o de hoje so entra se a venda foi gravada sem custo.
+        itens = cliente.montar_itens(pedido, {**custos, **custos_da_venda.get(id_tiny, {})})
         if pedido_sem_valor(pedido, itens):
             print(f"{id_tiny}: continua sem valor no Tiny - nao mexe")
             resumo["sem_mudanca"] += 1
