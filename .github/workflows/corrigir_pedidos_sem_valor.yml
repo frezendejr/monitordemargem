@@ -1,0 +1,59 @@
+name: Corrigir pedidos da Amazon sem valor
+
+# Corrige no Supabase os pedidos da Amazon que o monitor gravou com venda
+# R$ 0,00 - ver corrigir_pedidos_sem_valor.py. Nao usa token do Mercado Livre
+# nem da Shopee, entao pode rodar junto com a VM.
+#
+# Manual: aba Actions -> "Corrigir pedidos da Amazon sem valor" -> Run workflow.
+# Com "aplicar" desmarcado so simula: o log mostra a conta de cada pedido.
+# Agendado: grava direto.
+#
+# Pode ser desligado quando a VM estiver com a versao do PR #4, que ja faz isso
+# a cada ciclo.
+
+on:
+  schedule:
+    # De hora em hora, no minuto 47 (o GitHub costuma atrasar ou pular rodadas).
+    - cron: "47 * * * *"
+  workflow_dispatch:
+    inputs:
+      imposto:
+        description: "Imposto (%) sobre o valor da venda - o mesmo do config.yaml da VM"
+        required: true
+        default: "4.0"
+      aplicar:
+        description: "Gravar no Supabase (desmarcado = so simula)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: corrigir-pedidos-sem-valor
+  cancel-in-progress: false
+
+jobs:
+  corrigir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install requests python-dotenv PyYAML openpyxl
+
+      - name: Corrigir pedidos sem valor
+        env:
+          TINY_API_TOKEN_INAMORATO: ${{ secrets.TINY_API_TOKEN_INAMORATO }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          IMPOSTO: ${{ inputs.imposto || '4.0' }}
+          APLICAR: ${{ github.event_name == 'schedule' || inputs.aplicar }}
+        run: |
+          ARGS=(--imposto "$IMPOSTO")
+          if [ "$APLICAR" = "true" ]; then ARGS+=(--aplicar); fi
+          python corrigir_pedidos_sem_valor.py "${ARGS[@]}"
