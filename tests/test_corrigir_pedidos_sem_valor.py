@@ -58,6 +58,7 @@ def gravacoes(monkeypatch):
 
     monkeypatch.setattr(monitor_cloud, "enviar_whatsapp", _nao_pode_alertar)
     monkeypatch.setattr(monitor_cloud, "enviar_email", _nao_pode_alertar)
+    monkeypatch.setattr(job, "_custos_da_venda", lambda pedidos: {})
     return chamadas
 
 
@@ -94,6 +95,43 @@ def test_outro_produto_usa_a_faixa_de_peso_padrao(monkeypatch, gravacoes):
     res = gravacoes[1][2]
     assert (res.imposto, res.comissao, res.frete) == (8.20, 30.73, 23.45)
     assert res.margem_contribuicao == pytest.approx(46.59, abs=0.011)
+
+
+def test_mantem_o_custo_gravado_na_venda(monkeypatch, gravacoes):
+    # Caso real: 927015796 foi gravado com CMV 107,99 em 20/12/2026 e o custo do SKU
+    # mudou pra 95,93 depois. So a venda estava errada, entao o CMV nao muda.
+    _zerados(monkeypatch, _amazon("927015796"))
+    monkeypatch.setattr(job, "_custos_da_venda", lambda pedidos: {"927015796": {"915239": 107.99}})
+    tiny = _TinyFake({"927015796": _pedido("204.90", sku="915239")})
+    job.corrigir(tiny, {"915239": 95.93}, job.CANAL_AMAZON, True, 0)
+
+    res = gravacoes[1][2]
+    assert res.cmv == 107.99
+    assert res.margem_contribuicao == pytest.approx(34.53, abs=0.011)
+
+
+def test_custos_da_venda_le_o_custo_unitario_de_cada_item(monkeypatch):
+    class _Resposta:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return [
+                {"numero_pedido": "926641544", "sku": "A", "quantidade": 2, "cmv": 28.0},
+                {"numero_pedido": "927015796", "sku": "915239", "quantidade": 1, "cmv": 107.99},
+                {"numero_pedido": "1", "sku": "SEM-CUSTO", "quantidade": 1, "cmv": 0},
+            ]
+
+    buscas = []
+    monkeypatch.setenv("SUPABASE_URL", "https://exemplo.supabase.co")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "chave-de-teste")
+    monkeypatch.setattr(job.requests, "get", lambda url, **k: buscas.append(k["params"]) or _Resposta())
+
+    custos = job._custos_da_venda(["926641544", "927015796", "1"])
+    assert custos == {"926641544": {"A": 14.0}, "927015796": {"915239": 107.99}}
+    assert buscas[0]["conta_tiny"] == "eq.conta_inamorato"
+    assert buscas[0]["numero_pedido"] == "in.(926641544,927015796,1)"
+    assert job._custos_da_venda([]) == {}
 
 
 def test_simulacao_nao_grava_nada(monkeypatch, gravacoes, capsys):
